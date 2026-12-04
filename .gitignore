@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
-*.lock
-.lock
+.release_ops/
+*.egg-info/
+build/
+dist/

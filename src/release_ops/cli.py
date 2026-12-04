@@ -1,0 +1,121 @@
+"""release-ops command line: `work`, `ledger`, `ext`, `doctor`. Plug-in commands are added from the registry."""
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from release_ops.core.config import ConfigError, load_config
+from release_ops.core.context import Context
+from release_ops.ext.loader import load_extensions
+from release_ops.ledger import gate as gate_mod
+from release_ops.ledger import ledger as led
+from release_ops.ledger import usage as usage_mod
+from release_ops.work import record as work
+
+
+def build_parser(registry=None):
+    ap = argparse.ArgumentParser(prog="release-ops", description=__doc__)
+    ap.add_argument("--root", type=Path, default=Path.cwd(), help="project root (default: current directory)")
+    ap.add_argument("--config", help="settings file (default: $RELEASE_OPS_CONFIG or <root>/release_ops.json)")
+    ap.add_argument("--now", help=argparse.SUPPRESS)  # tests: a fixed timezone-aware ISO time
+    top = ap.add_subparsers(dest="group", required=True)
+    w = top.add_parser("work", help="start / pause / finish a unit of work")
+    work.add_arguments(w.add_subparsers(dest="work_cmd", required=True))
+    lg = top.add_parser("ledger", help="usage ledger")
+    ls = lg.add_subparsers(dest="ledger_cmd", required=True)
+    ls.add_parser("sync", help="roll to the current week and collect usage from the plug-ins")
+    r = ls.add_parser("record", help="record one usage event (idempotent by --id)")
+    r.add_argument("--id", required=True)
+    r.add_argument("--hours", type=float, required=True)
+    r.add_argument("--tokens", type=int, help="omitted = unknown (the token total is unchanged)")
+    r.add_argument("--at")
+    r.add_argument("--source", required=True)
+    ls.add_parser("show", help="this week's totals")
+    g = ls.add_parser("gate", help="may new work start? exit 0 = yes, 1 = no")
+    g.add_argument("--sample", type=int, action="append", required=True, help="tokens of a recent call (repeat)")
+    g.add_argument("--calls", type=int, default=1)
+    e = top.add_parser("ext", help="plug-ins")
+    e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
+    top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
+    if registry:
+        for command in registry.commands:
+            command.add_cli(top)
+    return ap
+
+
+def _ledger(ctx, registry, args):
+    if args.ledger_cmd == "sync":
+        ledger, report = usage_mod.sync(ctx, registry)
+        print(json.dumps({"week_start": ledger["week_start"], "actual": ledger["actual"], "sources": report}, indent=2))
+        return 0
+    if args.ledger_cmd == "record":
+        at = datetime.fromisoformat(args.at) if args.at else ctx.now
+        if at.tzinfo is None or at > ctx.now:
+            print("--at must be timezone-aware and not in the future", file=sys.stderr)
+            return 2
+        event = {"id": args.id, "tokens": args.tokens or 0, "execution_hours": args.hours, "at": at.isoformat(), "source": args.source}
+        if args.tokens is None:
+            event["tokens_known"] = False
+        ledger = led.write_ledger(ctx, event)
+    else:
+        ledger = led.write_ledger(ctx)
+    if args.ledger_cmd == "gate":
+        ledger, report = usage_mod.sync(ctx, registry)
+        result = gate_mod.evaluate(ctx, args.sample, args.calls, collection=report, ledger=ledger)
+        print(json.dumps(result, indent=2))
+        for warning in result["warnings"]:
+            print("warning: " + warning, file=sys.stderr)
+        return 0 if result["allowed"] else 1
+    print(json.dumps({"week_start": ledger["week_start"], "next_reset": ledger["next_reset"], "actual": ledger["actual"],
+                      "limits": ledger["limits"], "archived_weeks": len(ledger["history"])}, indent=2))
+    return 0
+
+
+def _doctor(ctx, registry):
+    print("root:       %s" % ctx.root)
+    print("state dir:  %s" % ctx.state_dir)
+    print("time zone:  %s   reset: %s" % (ctx.config["timezone"], ctx.config["reset"]))
+    print("limits:     week %s   day %s" % (ctx.config.limits(), ctx.config.limits("daily_limits")))
+    for label, path in ctx.config.sources:
+        print("setting layer: %-16s %s" % (label, path or ""))
+    for name, status, detail in registry.loaded:
+        print("plug-in:    %-40s %s %s" % (name, status, detail))
+    if not registry.loaded:
+        print("plug-ins:   none (core only)")
+    for warning in registry.warnings:
+        print("warning:    " + warning)
+    return 0
+
+
+def main(argv=None, id_factory=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    pre = argparse.ArgumentParser(add_help=False)          # settings are needed first: plug-ins may add commands
+    pre.add_argument("--root", type=Path, default=Path.cwd())
+    pre.add_argument("--config")
+    pre.add_argument("--now")
+    known, _ = pre.parse_known_args(argv)
+    try:
+        config = load_config(known.root, config_path=known.config)
+        registry = load_extensions(config)
+        args = build_parser(registry).parse_args(argv)
+        now = datetime.fromisoformat(args.now) if args.now else None
+        ctx = Context.create(args.root, config=config, now=now)
+    except ConfigError as e:
+        print("release-ops: %s" % e, file=sys.stderr)
+        return 2
+    if args.group == "work":
+        return work.run(ctx, registry, args, id_factory)
+    if args.group == "ledger":
+        return _ledger(ctx, registry, args)
+    if args.group == "ext":
+        for name, status, detail in registry.loaded:
+            print("%s\t%s\t%s" % (name, status, detail))
+        return 0
+    if args.group == "doctor":
+        return _doctor(ctx, registry)
+    return getattr(args, "func", lambda *_: 2)(ctx, registry, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,10 @@
+{
+  "timezone": "UTC",
+  "policy_version": "example-1",
+  "mode": "autonomous",
+  "reset": {"day": "Monday", "time": "00:00"},
+  "limits": {"tokens_m": 100, "execution_hours": 50},
+  "daily_limits": {"tokens_m": 20, "execution_hours": 10},
+  "work": {"wait_entrypoints": [], "wait_cap_minutes": 10, "excluded_entrypoints": []},
+  "extensions": []
+}

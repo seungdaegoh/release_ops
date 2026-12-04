@@ -1,0 +1,120 @@
+import contextlib
+import io
+import itertools
+import json
+import unittest
+from argparse import Namespace
+
+from release_ops.ledger import ledger as led
+from release_ops.work import record as wr
+from tests.helpers import TZ, TempRoot
+
+
+class WorkTest(TempRoot):
+    def setUp(self):
+        super().setUp()
+        self.settings["work"] = {"wait_entrypoints": ["chat"], "wait_cap_minutes": 10, "excluded_entrypoints": ["quiet"]}
+        self.seq = itertools.count(1)
+        self.waits = []
+        self.reg = self.registry()
+        self.reg.on("work.accounted", lambda event, ctx, payload: self.waits.append(payload))
+
+    def run_cmd(self, *argv, now="2026-11-29T10:00:00" + TZ, registry=None):
+        import argparse
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--x")
+        sub = ap.add_subparsers(dest="work_cmd", required=True)
+        wr.add_arguments(sub)
+        args = ap.parse_args(list(argv))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = wr.run(self.ctx(now), registry or self.reg, args, id_factory=lambda: "%04x" % next(self.seq))
+        return code, out.getvalue().strip(), err.getvalue().strip()
+
+    def start(self, entry="chat", *extra, now="2026-11-29T10:00:00" + TZ):
+        code, out, err = self.run_cmd("start", entry, *extra, now=now)
+        self.assertEqual(code, 0, err)
+        return out.splitlines()[0]
+
+    def ledger(self):
+        return led.read_ledger(led.ledger_path(self.ctx()))
+
+    def chat_with_pause(self):
+        wid = self.start()
+        self.run_cmd("pause", wid, "--reason", "wait", now="2026-11-29T10:30:00" + TZ)
+        self.run_cmd("resume", wid, now="2026-11-29T10:50:00" + TZ)
+        code, out, err = self.run_cmd("finish", wid, now="2026-11-29T11:00:00" + TZ)
+        self.assertEqual(code, 0, err)
+        return wid
+
+    def test_start_is_idempotent_for_an_open_twin_and_new_forces_another(self):
+        a = self.start()
+        self.assertEqual(self.start(), a)
+        self.assertNotEqual(self.start("chat", "--new"), a)
+
+    def test_excluded_entrypoint_is_not_recorded_without_force(self):
+        code, out, _ = self.run_cmd("start", "quiet")
+        self.assertIn("not recorded", out)
+        self.assertEqual(self.run_cmd("list", "--all")[1], "")
+
+    def test_finish_accounts_hours_without_tokens_and_announces_the_wait_once(self):
+        wid = self.chat_with_pause()
+        ledger = self.ledger()
+        self.assertAlmostEqual(ledger["actual"]["execution_hours"], 40 / 60, places=4)   # 30 + 10 min, the pause is excluded
+        self.assertEqual(ledger["actual"]["tokens"], 0)
+        e = ledger["events"][0]
+        self.assertEqual((e["id"], e["tokens_known"], e["basis"], e["span_basis"]), ("work:%s:20261129" % wid, False, "measured_work_record", "measured"))
+        self.assertEqual(len(e["spans"]), 2)
+        self.assertEqual([(w["wait_minutes"], w["event_id"]) for w in self.waits], [(10.0, "wait:%s" % wid)])   # the 20 min wait is capped
+        self.run_cmd("finish", wid, now="2026-11-29T11:05:00" + TZ)
+        self.run_cmd("account", "--apply", now="2026-11-29T11:06:00" + TZ)
+        self.assertEqual(len(self.ledger()["events"]), 1)
+        self.assertEqual(len(self.waits), 1)
+
+    def test_a_failing_required_hook_leaves_the_work_unaccounted_and_a_retry_does_not_double_count(self):
+        broken = self.registry()
+        def boom(event, ctx, payload):
+            raise RuntimeError("down")
+        broken.on("work.accounted", boom)
+        wid = self.start()
+        self.run_cmd("pause", wid, now="2026-11-29T10:30:00" + TZ, registry=broken)
+        self.run_cmd("resume", wid, now="2026-11-29T10:50:00" + TZ, registry=broken)
+        code, _, err = self.run_cmd("finish", wid, now="2026-11-29T11:00:00" + TZ, registry=broken)
+        self.assertEqual(code, 1)
+        self.assertIn("not fully accounted", err)
+        self.assertEqual(len(self.ledger()["events"]), 1)                       # hours were recorded
+        code, out, _ = self.run_cmd("account", "--apply", now="2026-11-29T11:10:00" + TZ)          # healthy registry
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.ledger()["events"]), 1)                       # same id: not added twice
+        self.assertEqual(len(self.waits), 1)
+        self.assertEqual(self.run_cmd("account", "--apply")[1], "nothing to account")
+
+    def test_work_crossing_the_week_boundary_is_split(self):
+        led.write_ledger(self.ctx("2026-11-29T05:00:00" + TZ))           # the ledger already knows the earlier week
+        wid = self.start(now="2026-11-29T05:00:00" + TZ)
+        self.run_cmd("finish", wid, now="2026-11-29T07:00:00" + TZ)
+        ledger = self.ledger()
+        self.assertEqual(len(ledger["history"]), 1)
+        self.assertAlmostEqual(ledger["history"][0]["actual"]["execution_hours"], 1.0, places=4)
+        self.assertAlmostEqual(ledger["actual"]["execution_hours"], 1.0, places=4)
+
+    def test_deduction_provider_is_subtracted(self):
+        self.reg.add_deduction(lambda ctx, state, start, end: {"2026-11-29T06:00:00+09:00": 0.25})
+        wid = self.start()
+        self.run_cmd("finish", wid, now="2026-11-29T11:00:00" + TZ)
+        self.assertAlmostEqual(self.ledger()["actual"]["execution_hours"], 0.75, places=4)
+
+    def test_recover_marks_stale_open_work_interrupted_and_it_is_not_accounted(self):
+        wid = self.start()
+        code, out, _ = self.run_cmd("recover", "--apply", now="2026-11-29T20:00:00" + TZ)
+        self.assertIn("interrupted", out)
+        self.assertEqual(self.run_cmd("account", "--apply", now="2026-11-29T20:01:00" + TZ)[1], "nothing to account")
+
+    def test_a_finished_work_is_not_reopened(self):
+        wid = self.chat_with_pause()
+        self.assertEqual(self.run_cmd("resume", wid)[0], 2)
+        self.assertNotEqual(self.start("chat", now="2026-11-29T12:00:00" + TZ), wid)
+
+
+if __name__ == "__main__":
+    unittest.main()
