@@ -35,9 +35,15 @@ def build_parser(registry=None):
     r.add_argument("--source", required=True)
     ls.add_parser("show", help="this week's totals")
     ls.add_parser("time", help="AI time: A (sum) and B (overlaps once) for this week and today")
-    g = ls.add_parser("gate", help="may new work start? exit 0 = yes, 1 = no")
-    g.add_argument("--sample", type=int, action="append", required=True, help="tokens of a recent call (repeat)")
-    g.add_argument("--calls", type=int, default=1)
+    g = ls.add_parser("gate", help="may new work start? exit 0 = yes, 1 = no (with --record: records the call, exit 0)")
+    src = g.add_mutually_exclusive_group(required=True)
+    src.add_argument("--sample", type=int, action="append", help="tokens of a recent call (repeat)")
+    src.add_argument("--module", help="kind of request: its recent calls are the samples (see the plug-ins' call history)")
+    g.add_argument("--calls", type=int, default=1, help="planned number of calls")
+    g.add_argument("--record", action="store_true", help="also record the call (needs --id and --hours)")
+    g.add_argument("--id", help="unique id of the call, for --record (repeating it does not count twice)")
+    g.add_argument("--hours", type=float, help="AI hours of the call, for --record")
+    g.add_argument("--tokens", type=int, help="reported tokens of the call, for --record (omitted: the estimate)")
     t = top.add_parser("time", help="human time budget (attended steps; autonomous steps are only counted)")
     t.add_argument("time_cmd", choices=("start", "check", "stop", "call", "seal", "ack", "status", "add"))
     t.add_argument("step", nargs="?")
@@ -81,15 +87,39 @@ def _ledger(ctx, registry, args):
                 name, w["start"][:16], w["a"], w["b"], w["parallel"], w["events"], w["estimated"]))
         return 0
     if args.ledger_cmd == "gate":
-        ledger, report = usage_mod.sync(ctx, registry)
-        result = gate_mod.evaluate(ctx, args.sample, args.calls, collection=report, ledger=ledger, registry=registry)
-        print(json.dumps(result, indent=2))
-        for warning in result["warnings"]:
-            print("warning: " + warning, file=sys.stderr)
-        return 0 if result["allowed"] else 1
+        return _gate(ctx, registry, args)
     print(json.dumps({"week_start": ledger["week_start"], "next_reset": ledger["next_reset"], "actual": ledger["actual"],
                       "limits": ledger["limits"], "archived_weeks": len(ledger["history"])}, indent=2))
     return 0
+
+
+def _gate(ctx, registry, args):
+    if args.calls < 1:
+        print("release-ops: --calls must be positive", file=sys.stderr)
+        return 2
+    if args.record and (not args.id or args.hours is None):
+        print("release-ops: --record requires --id and --hours", file=sys.stderr)
+        return 2
+    ledger, report = usage_mod.sync(ctx, registry)
+    basis, found = None, []
+    if args.sample:
+        values = args.sample
+    else:
+        values, basis, found = gate_mod.collect_samples(ctx, registry, args.module, ledger)
+    if args.record and args.tokens is None and not values:
+        print("release-ops: no samples; --tokens is required to record", file=sys.stderr)
+        return 2
+    result = gate_mod.evaluate(ctx, values, args.calls, collection=report, ledger=ledger, registry=registry, basis=basis, warnings=found)
+    if args.record:
+        try:
+            gate_mod.record_usage(ctx, ledger, result, args.module or "samples", args.id, args.hours, args.tokens)
+        except ValueError as e:
+            print("release-ops: %s" % e, file=sys.stderr)
+            return 2
+    print(json.dumps(result, indent=2))
+    for warning in result["warnings"]:
+        print("warning: " + warning, file=sys.stderr)
+    return 0 if args.record or result["allowed"] else 1
 
 
 def _cycle(registry, args):

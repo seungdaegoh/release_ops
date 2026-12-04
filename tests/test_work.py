@@ -110,6 +110,26 @@ class WorkTest(TempRoot):
         self.assertIn("interrupted", out)
         self.assertEqual(self.run_cmd("account", "--apply", now="2026-11-29T20:01:00" + TZ)[1], "nothing to account")
 
+    def test_finish_report_gets_the_work_id_and_with_a_template_the_measured_hours(self):
+        report = self.root / "report.md"
+        report.write_text("# r\nexecution_hours: 9 (guess)\n", encoding="utf-8")
+        wid = self.start("chat", now="2026-11-29T10:00:00" + TZ)
+        self.run_cmd("finish", wid, "--report", str(report), now="2026-11-29T11:30:00" + TZ)
+        text = report.read_text(encoding="utf-8")
+        self.assertIn("work_id: %s" % wid, text)
+        self.assertIn("execution_hours: 9 (guess)", text)                 # off by default: the report is only given its work_id
+        self.settings["work"]["report_hours_line"] = "execution_hours: %(hours)s (measured: work record)"
+        wid = self.start("chat", "--new", now="2026-11-29T12:00:00" + TZ)
+        events = []
+        self.reg.on("work.finished", lambda e, c, payload: events.append(payload))
+        self.run_cmd("pause", wid, now="2026-11-29T12:30:00" + TZ)
+        self.run_cmd("resume", wid, now="2026-11-29T13:00:00" + TZ)          # the pause is not working time
+        self.run_cmd("finish", wid, "--report", str(report), now="2026-11-29T13:30:00" + TZ)
+        text = report.read_text(encoding="utf-8")
+        self.assertIn("execution_hours: 1.0 (measured: work record)", text)   # replaced, not appended
+        self.assertEqual(text.count("execution_hours"), 1)
+        self.assertEqual((events[0]["elapsed_hours"], events[0]["report_paths"]), (1.0, [str(report)]))
+
     def test_a_finished_work_is_not_reopened(self):
         wid = self.chat_with_pause()
         self.assertEqual(self.run_cmd("resume", wid)[0], 2)

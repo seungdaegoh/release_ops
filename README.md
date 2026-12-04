@@ -24,6 +24,7 @@ release-ops work start chat
 release-ops ledger record --id demo:1 --hours 0.5 --source demo
 release-ops ledger show
 release-ops ledger gate --sample 20000   # exit 0 = may start, 1 = blocked
+release-ops ledger gate --module clarify --record --id call-1 --hours 0.5 --tokens 1234   # samples from the call history; record the call
 ```
 
 ## Settings

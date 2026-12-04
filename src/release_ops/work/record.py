@@ -20,6 +20,9 @@ Rules the tool keeps:
   a repeated finish or `account --apply` never adds it twice; a failed required hook leaves the work un-accounted so it
   can be repeated, and the ledger ids / hook event ids keep the repeat from double counting.
 - Entrypoints in settings `work.excluded_entrypoints` are not recorded unless --force.
+- finish --report FILE puts `work_id: <id>` into the report; with settings `work.report_hours_line` (a template with
+  `%(hours)s`, e.g. "execution_hours: %(hours)s (measured)") it also puts the measured working time there (a line that starts
+  the same way is replaced). The work.finished hook payload carries `elapsed_hours` and `report_paths`.
 - A failed write exits 1 with a one-line message and no traceback; callers keep working (the record is a log).
 """
 import json
@@ -42,6 +45,7 @@ OUTCOMES = ("completed", "failed", "abandoned")
 OPEN_STATUSES = ("running", "paused")
 WORK_ID_RE = re.compile(r"^W-\d{8}-\d{6}-[0-9a-f]{4}$")
 REPORT_LINE_RE = re.compile(r"^work_id\s*[:：].*$", re.M)
+HOURS_LINE_RE = re.compile(r"^execution_hours\s*[:：].*$", re.M)
 NATURAL_ENTRYPOINT = "natural"   # settings work.wait_entrypoints: entrypoints whose pause gaps are the person waiting
 WAIT_CAP_DEFAULT = 10  # minutes per pause; settings work.wait_cap_minutes overrides
 EXIT_NOT_SAVED = 1
@@ -322,17 +326,31 @@ def cmd_resume(store, args, at):
     return 0
 
 
-def write_report_line(report, work_id, root):
+def set_report_line(report, root, pattern, line):
+    """Put `line` into the report file: it replaces the first line matching `pattern`, else it is appended. False when the file
+    does not exist."""
     path = Path(report)
     if not path.is_file() and not path.is_absolute():
         path = Path(root) / path
     if not path.is_file():
         return False
     text = path.read_text(encoding="utf-8")
-    line = "work_id: %s" % work_id
-    text = REPORT_LINE_RE.sub(line, text, count=1) if REPORT_LINE_RE.search(text) else text.rstrip("\n") + "\n\n" + line + "\n"
+    text = pattern.sub(line, text, count=1) if pattern.search(text) else text.rstrip("\n") + "\n\n" + line + "\n"
     path.write_text(text, encoding="utf-8")
     return True
+
+
+def write_report_line(report, work_id, root):
+    return set_report_line(report, root, REPORT_LINE_RE, "work_id: %s" % work_id)
+
+
+def write_report_hours(report, root, template, hours):
+    """The measured working time of the work, one line in the report. `template` has one `%(hours)s` (settings
+    `work.report_hours_line`, e.g. "execution_hours: %(hours)s (measured)"); a line that starts the same way is replaced."""
+    line = template % {"hours": hours}
+    key = re.match(r"\s*([A-Za-z_][\w ]*?)\s*[:：]", line)
+    pattern = re.compile(r"^%s\s*[:：].*$" % re.escape(key.group(1)), re.M) if key else HOURS_LINE_RE
+    return set_report_line(report, root, pattern, line)
 
 
 # ---------------------------------------------------------------- accounting
@@ -463,14 +481,20 @@ def cmd_finish(store, args, at):
         return 0
     event = {"event_type": "finish", "at": iso(at), "outcome": args.outcome, "note": args.note or "",
              "report_paths": list(args.report or [])}
-    if store.append(args.work_id, event, guard=lambda st: st["status"] in OPEN_STATUSES) is None:
+    finished = store.append(args.work_id, event, guard=lambda st: st["status"] in OPEN_STATUSES)
+    if finished is None:
         print("no change: %s was finished by another call" % args.work_id)
         return 0
+    hours = round(elapsed_seconds(finished, at) / 3600, 4)
+    hours_line = (store.ctx.config.get("work") or {}).get("report_hours_line")
     for report in args.report or []:
         if not write_report_line(report, args.work_id, store.ctx.root):
             print("note: report not found, work_id line not written: %s" % report, file=sys.stderr)
+        elif hours_line:
+            write_report_hours(report, store.ctx.root, hours_line, hours)
     print("finished %s (%s)" % (args.work_id, args.outcome))
-    store.registry.emit("work.finished", store.ctx.with_now(at), {"work_id": args.work_id, "outcome": args.outcome})
+    store.registry.emit("work.finished", store.ctx.with_now(at), {"work_id": args.work_id, "outcome": args.outcome,
+                                                                 "elapsed_hours": hours, "report_paths": list(args.report or [])})
     code = account_safely(store, args.work_id, at)
     try:  # tokens and the time of turns outside any work come from the usage sources
         usage_mod.sync(store.ctx.with_now(at), store.registry)
@@ -542,10 +566,6 @@ def cmd_summary(store, args, at):
                                                "counted" if counted else "child of %s (not added)" % s["parent_work_id"]))
     print("total over works without a parent: %.4f h" % total)
     return 0
-
-
-COMMANDS = {"account": cmd_account, "start": cmd_start, "checkpoint": cmd_checkpoint, "pause": cmd_pause, "resume": cmd_resume,
-            "finish": cmd_finish, "status": cmd_status, "list": cmd_list, "recover": cmd_recover, "summary": cmd_summary}
 
 
 COMMANDS = {"account": cmd_account, "start": cmd_start, "checkpoint": cmd_checkpoint, "pause": cmd_pause, "resume": cmd_resume,

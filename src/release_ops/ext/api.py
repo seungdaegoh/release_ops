@@ -63,6 +63,14 @@ class UsageSource(Protocol):
     def collect(self, ctx, since: datetime, until: datetime) -> CollectResult: ...
 
 
+class SampleSource(Protocol):
+    """Optional on a UsageSource: the token amounts of recent calls of one kind (`module`), used by the gate to estimate what a
+    new call will cost. Core passes `module` through unchanged (a source may give `all` a meaning). Having this method is what
+    tells the gate that call history exists on this machine."""
+
+    def samples(self, ctx, module: str) -> List[int]: ...
+
+
 class SpanSource(Protocol):
     name: str
 

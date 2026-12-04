@@ -6,6 +6,13 @@ Rules (weekly limits from `limits`, daily from `daily_limits`; `null` = unset):
 - AI hours used (B = overlaps counted once when the caller supplies it, else the ledger sum A) must be below the hour limit;
 - the same two checks against the daily limits when those are set.
 An unreadable or failing usage source never blocks (it only adds a warning): see usage.sync.
+
+Where the sample tokens come from (`collect_samples`), in this order:
+1. `--sample` given by the caller;
+2. the `samples(ctx, module)` of the usage sources that have one (the call history of this machine);
+3. no such history at all (no source offers samples, or none has anything): the measured token amounts already in the ledger;
+4. a machine where no source can give samples (nothing was ever sent to a model from here): the estimate is zero
+   (basis `no_call_history`); the weekly limits still apply.
 """
 import json
 import math
@@ -52,11 +59,37 @@ def decide(config, ledger, values, calls=1, hours_used=None, day_used=None):
                 basis="historical_input_output_estimate")
 
 
+def ledger_samples(ledger):
+    """Measured token amounts already in the ledger (current week and history). Used only when the call history of this machine
+    has no sample for the request; estimates and hours-only records are not samples."""
+    return [e["tokens"] for e in led.all_events(ledger)
+            if (e.get("basis") or "").startswith(("measured_", "reported_")) and e.get("tokens_known") is not False
+            and e.get("tokens", 0) > 0]
+
+
+def collect_samples(ctx, registry, module, ledger):
+    """(values, basis, warnings) for a request of kind `module`. `basis` is None when the samples come from the call history."""
+    values, warnings = [], []
+    offering = [s for s in (registry.usage_sources if registry else []) if callable(getattr(s, "samples", None))]
+    for source in offering:
+        try:
+            values += [v for v in source.samples(ctx, module)]
+        except Exception as e:  # noqa: BLE001  a broken history must not block new work
+            warnings.append("sample source %s failed: %s: %s" % (getattr(source, "name", type(source).__name__), type(e).__name__, e))
+    if values:
+        return values, None, warnings
+    if not offering:
+        return [0], "no_call_history", warnings
+    from_ledger = ledger_samples(ledger)
+    return from_ledger, "ledger_measured_samples" if from_ledger else None, warnings
+
+
 def decisions_path(ctx):
     return ctx.state_dir / "autonomy" / "decisions.jsonl"
 
 
-def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection=None, ledger=None, registry=None):
+def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection=None, ledger=None, registry=None,
+             basis=None, warnings=None):
     """Decide on the current ledger and append one line to the decision log: why it was allowed or blocked, with the
     settings that were in force. `collection` is the usage.sync report; a failed source adds a warning, never a block."""
     ledger = ledger or led.write_ledger(ctx)
@@ -75,11 +108,13 @@ def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection
     if day_used is not None and times is not None:
         day_used = (day_used[0], times["day"]["b"])
     result = decide(cfg, ledger, values, calls, hours_used, day_used)
-    warnings = ["usage source %s failed: %s (usage may be under-counted)" % (r["source"], r["error"])
-                for r in (collection or []) if not r["ok"]]
+    if basis and "samples" in result:
+        result["basis"] = basis
+    warnings = list(warnings or []) + ["usage source %s failed: %s (usage may be under-counted)" % (r["source"], r["error"])
+                                       for r in (collection or []) if not r["ok"]]
     estimated = sum(1 for e in led.all_events(ledger) if "spans" not in e and e["execution_hours"] > 0)
     record = {"at": ctx.now.isoformat(), "allowed": result["allowed"], "reason": result["reason"],
-              "blocked_by": result.get("blocked_by", []), "limits": cfg["limits"], "daily_limits": cfg.get("daily_limits"),
+              "blocked_by": result.get("blocked_by", []), "basis": result.get("basis"), "limits": cfg["limits"], "daily_limits": cfg.get("daily_limits"),
               "policy_version": cfg["policy_version"], "config_sources": [[l, str(p) if p else None] for l, p in ctx.config.sources],
               "week_start": ledger.get("week_start"), "used_tokens": ledger["actual"]["tokens"],
               "hours_used": hours_used if hours_used is not None else ledger["actual"]["execution_hours"], "hours_basis": hours_basis,
@@ -91,3 +126,16 @@ def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection
         f.write(json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n")
     result["warnings"] = warnings
     return result
+
+
+def record_usage(ctx, ledger, result, module, id, hours, tokens=None):
+    """Record the call this check was made for, in the same command. Without `tokens` the amount is the estimate the check
+    used (basis `average_x2_estimate`); with it, the reported amount. Repeating the same id keeps the first time (idempotent)."""
+    from release_ops.ledger.events import make_event
+    prior = next((e for e in led.all_events(ledger) if e["id"] == id), None)
+    event = make_event(id, prior["at"] if prior else ctx.now, tokens=tokens if tokens is not None else result["expected_tokens"],
+                       execution_hours=hours, source="release_ops.gate:" + module,
+                       basis="reported_usage" if tokens is not None else "average_x2_estimate")
+    ledger = led.write_ledger(ctx, event)
+    result.update(recorded=event, used_tokens=ledger["actual"]["tokens"])
+    return ledger
