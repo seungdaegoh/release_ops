@@ -10,6 +10,7 @@ An unreadable or failing usage source never blocks (it only adds a warning): see
 import json
 import math
 
+from release_ops.ledger import ai_time
 from release_ops.ledger import ledger as led
 from release_ops.core import tz
 
@@ -55,14 +56,24 @@ def decisions_path(ctx):
     return ctx.state_dir / "autonomy" / "decisions.jsonl"
 
 
-def evaluate(ctx, values, calls=1, hours_used=None, hours_basis="A", collection=None, ledger=None):
+def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection=None, ledger=None, registry=None):
     """Decide on the current ledger and append one line to the decision log: why it was allowed or blocked, with the
     settings that were in force. `collection` is the usage.sync report; a failed source adds a warning, never a block."""
     ledger = ledger or led.write_ledger(ctx)
     cfg = ctx.config.data
+    times = None
+    try:                        # hours are judged on B (overlaps once); A is the fallback when B cannot be computed
+        times = ai_time.compute(ctx, registry, ledger)
+    except Exception:  # noqa: BLE001
+        times = None
+    if hours_used is None and times is not None:
+        hours_used, hours_basis = times["week"]["b"], "B"
+    hours_basis = hours_basis or "A"
     day_low = tz.day_start(ctx.now, cfg["timezone"], (cfg.get("reset") or {}).get("time", "00:00"), cfg.get("fixed_zones"))
     from datetime import timedelta
     day_used = led.used_between(ledger, day_low, day_low + timedelta(days=1)) if cfg.get("daily_limits") else None
+    if day_used is not None and times is not None:
+        day_used = (day_used[0], times["day"]["b"])
     result = decide(cfg, ledger, values, calls, hours_used, day_used)
     warnings = ["usage source %s failed: %s (usage may be under-counted)" % (r["source"], r["error"])
                 for r in (collection or []) if not r["ok"]]
@@ -72,7 +83,7 @@ def evaluate(ctx, values, calls=1, hours_used=None, hours_basis="A", collection=
               "policy_version": cfg["policy_version"], "config_sources": [[l, str(p) if p else None] for l, p in ctx.config.sources],
               "week_start": ledger.get("week_start"), "used_tokens": ledger["actual"]["tokens"],
               "hours_used": hours_used if hours_used is not None else ledger["actual"]["execution_hours"], "hours_basis": hours_basis,
-              "day_used": list(day_used) if day_used else None, "events_without_stored_span": estimated,
+              "day_used": list(day_used) if day_used else None, "events_without_stored_span": estimated, "ai_time": times,
               "collection": collection or [], "warnings": warnings}
     path = decisions_path(ctx)
     path.parent.mkdir(parents=True, exist_ok=True)

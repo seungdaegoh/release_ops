@@ -10,6 +10,7 @@ class Registry:
         self.status_sections = []
         self.hooks = {}            # event -> [callable]
         self.commands = []
+        self.span_resolvers = []   # callables (ctx, usage_event) -> [(start, end)] or None, for events stored without spans
         self.deductions = []       # callables (ctx, work_state, start, end) -> {week_start_iso: hours}
         self.loaded = []           # (module, status, detail)
         self.warnings = []
@@ -28,6 +29,9 @@ class Registry:
 
     def add_status_section(self, section):
         self.status_sections.append(section)
+
+    def add_span_resolver(self, resolver):
+        self.span_resolvers.append(resolver)
 
     def add_deduction(self, provider):
         self.deductions.append(provider)

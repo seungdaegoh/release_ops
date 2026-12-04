@@ -30,6 +30,8 @@ DEFAULTS = {
     "fixed_zones": {},
     "state_dir": None,
     "extensions": [],
+    "entry_points": False,       # true: also load plug-ins installed with an entry point in group release_ops.extensions
+    "user_time": {},
 }
 
 

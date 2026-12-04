@@ -70,3 +70,39 @@ class ExtensionTest(TempRoot):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EntryPointTest(TempRoot):
+    def test_entry_point_plugins_load_only_when_enabled(self):
+        from unittest import mock
+        calls = []
+
+        class EP:
+            name = "fake"
+
+            def load(self):
+                return lambda registry: calls.append("registered")
+
+        class Bad:
+            name = "bad"
+
+            def load(self):
+                raise ImportError("gone")
+        with mock.patch("release_ops.ext.loader._entry_points", return_value=[EP(), Bad()]):
+            off = load_extensions(load_config(self.root, cwd=self.cwd, environ={}))
+            self.assertEqual((calls, off.loaded), ([], []))
+            self.settings["entry_points"] = True
+            self.write_settings()
+            on = load_extensions(load_config(self.root, cwd=self.cwd, environ={}))
+        self.assertEqual(calls, ["registered"])
+        self.assertEqual([(n, s) for n, s, _ in on.loaded], [("fake", "ok"), ("bad", "failed")])
+
+    def test_doctor_shows_settings_sources_and_plugin_problems(self):
+        self.settings["extensions"] = ["nope_ext"]
+        self.write_settings()
+        env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "PATH": "/usr/bin:/bin"}
+        out = subprocess.run([sys.executable, "-m", "release_ops.cli", "--root", str(self.root), "doctor"], cwd=self.cwd, env=env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("settings file", out.stdout)
+        self.assertIn("nope_ext", out.stdout)
+        self.assertIn("warning:", out.stdout)

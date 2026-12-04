@@ -8,9 +8,11 @@ from pathlib import Path
 from release_ops.core.config import ConfigError, load_config
 from release_ops.core.context import Context
 from release_ops.ext.loader import load_extensions
+from release_ops.ledger import ai_time
 from release_ops.ledger import gate as gate_mod
 from release_ops.ledger import ledger as led
 from release_ops.ledger import usage as usage_mod
+from release_ops.ledger import user_time
 from release_ops.work import record as work
 
 
@@ -32,9 +34,16 @@ def build_parser(registry=None):
     r.add_argument("--at")
     r.add_argument("--source", required=True)
     ls.add_parser("show", help="this week's totals")
+    ls.add_parser("time", help="AI time: A (sum) and B (overlaps once) for this week and today")
     g = ls.add_parser("gate", help="may new work start? exit 0 = yes, 1 = no")
     g.add_argument("--sample", type=int, action="append", required=True, help="tokens of a recent call (repeat)")
     g.add_argument("--calls", type=int, default=1)
+    t = top.add_parser("time", help="human time budget (tracked activities)")
+    t.add_argument("time_cmd", choices=("start", "check", "stop", "call", "seal", "ack", "status", "add"))
+    t.add_argument("activity", nargs="?")
+    t.add_argument("--mode")
+    t.add_argument("--minutes", type=float)
+    t.add_argument("--note")
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
     top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
@@ -60,9 +69,16 @@ def _ledger(ctx, registry, args):
         ledger = led.write_ledger(ctx, event)
     else:
         ledger = led.write_ledger(ctx)
+    if args.ledger_cmd == "time":
+        t = ai_time.compute(ctx, registry, ledger)
+        for name in ("week", "day"):
+            w = t[name]
+            print("%-4s %s  sum (A) %.4f h  wall-clock (B) %.4f h  parallel x%.2f  (%d events, %d estimated)" % (
+                name, w["start"][:16], w["a"], w["b"], w["parallel"], w["events"], w["estimated"]))
+        return 0
     if args.ledger_cmd == "gate":
         ledger, report = usage_mod.sync(ctx, registry)
-        result = gate_mod.evaluate(ctx, args.sample, args.calls, collection=report, ledger=ledger)
+        result = gate_mod.evaluate(ctx, args.sample, args.calls, collection=report, ledger=ledger, registry=registry)
         print(json.dumps(result, indent=2))
         for warning in result["warnings"]:
             print("warning: " + warning, file=sys.stderr)
@@ -108,6 +124,19 @@ def main(argv=None, id_factory=None):
         return work.run(ctx, registry, args, id_factory)
     if args.group == "ledger":
         return _ledger(ctx, registry, args)
+    if args.group == "time":
+        if args.time_cmd in ("start", "check", "stop", "call", "seal", "add") and not args.activity:
+            print("release-ops: activity is required", file=sys.stderr)
+            return 2
+        if args.time_cmd == "add" and args.minutes is None:
+            print("release-ops: add requires --minutes", file=sys.stderr)
+            return 2
+        r = user_time.run(ctx, registry, args.time_cmd, args.activity, args.mode, args.minutes, args.note)
+        for line in r.out:
+            print(line)
+        for line in r.err:
+            print(line, file=sys.stderr)
+        return r.code
     if args.group == "ext":
         for name, status, detail in registry.loaded:
             print("%s\t%s\t%s" % (name, status, detail))
