@@ -8,6 +8,44 @@ from typing import List, Optional, Protocol, Tuple
 
 API_VERSION = 1
 
+KINDS = ("attended", "autonomous")
+TRIGGERS = ("manual", "scheduled", "auto")
+
+
+@dataclass(frozen=True)
+class Step:
+    """One named step of a cycle. `kind` decides what it costs: `attended` = a person is present (their time is counted from
+    start to stop, with limit warnings); `autonomous` = the AI works alone (only the call is counted, work is never cut off
+    by the person-time limit; AI usage is checked by the budget gate). `trigger`: how an autonomous step is started."""
+    name: str
+    kind: str
+    trigger: str = "manual"
+
+    def __post_init__(self):
+        if not self.name:
+            raise ValueError("a step needs a name")
+        if self.kind not in KINDS:
+            raise ValueError("step kind must be one of %s, got %r" % (KINDS, self.kind))
+        if self.trigger not in TRIGGERS:
+            raise ValueError("step trigger must be one of %s, got %r" % (TRIGGERS, self.trigger))
+
+
+@dataclass(frozen=True)
+class Cycle:
+    """A use case: attended and autonomous steps that repeat (attended -> autonomous -> attended ...). The plug-in names the
+    steps freely (think/run, talk/work, question/execute_action_item ...). `handoff` names what passes between steps."""
+    id: str
+    steps: tuple
+    handoff: str = ""
+
+    def __post_init__(self):
+        object.__setattr__(self, "steps", tuple(self.steps))
+        if not self.id or not self.steps:
+            raise ValueError("a cycle needs an id and at least one step")
+        names = [st.name for st in self.steps]
+        if len(set(names)) != len(names):
+            raise ValueError("cycle %s repeats a step name" % self.id)
+
 
 @dataclass
 class CollectResult:

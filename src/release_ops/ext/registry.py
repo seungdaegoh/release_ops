@@ -10,6 +10,7 @@ class Registry:
         self.status_sections = []
         self.hooks = {}            # event -> [callable]
         self.commands = []
+        self.cycles = []           # Cycle objects: the use cases
         self.span_resolvers = []   # callables (ctx, usage_event) -> [(start, end)] or None, for events stored without spans
         self.deductions = []       # callables (ctx, work_state, start, end) -> {week_start_iso: hours}
         self.loaded = []           # (module, status, detail)
@@ -35,6 +36,17 @@ class Registry:
 
     def add_deduction(self, provider):
         self.deductions.append(provider)
+
+    def add_cycle(self, cycle):
+        """Declare a use case. A step name keeps one kind everywhere: the same name as attended in one cycle and autonomous in
+        another is refused (the person-time rules would be ambiguous)."""
+        kinds = {st.name: st.kind for c in self.cycles for st in c.steps}
+        for st in cycle.steps:
+            if kinds.get(st.name, st.kind) != st.kind:
+                raise ValueError("step %r is already declared as %s" % (st.name, kinds[st.name]))
+        if any(c.id == cycle.id for c in self.cycles):
+            raise ValueError("cycle %r is already declared" % cycle.id)
+        self.cycles.append(cycle)
 
     def add_command(self, command):
         self.commands.append(command)

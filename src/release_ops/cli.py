@@ -38,12 +38,16 @@ def build_parser(registry=None):
     g = ls.add_parser("gate", help="may new work start? exit 0 = yes, 1 = no")
     g.add_argument("--sample", type=int, action="append", required=True, help="tokens of a recent call (repeat)")
     g.add_argument("--calls", type=int, default=1)
-    t = top.add_parser("time", help="human time budget (tracked activities)")
+    t = top.add_parser("time", help="human time budget (attended steps; autonomous steps are only counted)")
     t.add_argument("time_cmd", choices=("start", "check", "stop", "call", "seal", "ack", "status", "add"))
-    t.add_argument("activity", nargs="?")
+    t.add_argument("step", nargs="?")
     t.add_argument("--mode")
     t.add_argument("--minutes", type=float)
     t.add_argument("--note")
+    cy = top.add_parser("cycle", help="use cases declared by plug-ins")
+    cs = cy.add_subparsers(dest="cycle_cmd", required=True)
+    cs.add_parser("list")
+    cs.add_parser("show").add_argument("id")
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
     top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
@@ -88,6 +92,22 @@ def _ledger(ctx, registry, args):
     return 0
 
 
+def _cycle(registry, args):
+    if args.cycle_cmd == "list":
+        for c in registry.cycles:
+            print("%s\t%s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
+        return 0
+    found = [c for c in registry.cycles if c.id == args.id]
+    if not found:
+        print("release-ops: no cycle %r" % args.id, file=sys.stderr)
+        return 2
+    c = found[0]
+    print("cycle %s   handoff: %s" % (c.id, c.handoff or "-"))
+    for st in c.steps:
+        print("  %-24s %-11s trigger=%s" % (st.name, st.kind, st.trigger))
+    return 0
+
+
 def _doctor(ctx, registry):
     print("root:       %s" % ctx.root)
     print("state dir:  %s" % ctx.state_dir)
@@ -99,6 +119,8 @@ def _doctor(ctx, registry):
         print("plug-in:    %-40s %s %s" % (name, status, detail))
     if not registry.loaded:
         print("plug-ins:   none (core only)")
+    for c in registry.cycles:
+        print("cycle:      %s  %s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
     for warning in registry.warnings:
         print("warning:    " + warning)
     return 0
@@ -125,18 +147,20 @@ def main(argv=None, id_factory=None):
     if args.group == "ledger":
         return _ledger(ctx, registry, args)
     if args.group == "time":
-        if args.time_cmd in ("start", "check", "stop", "call", "seal", "add") and not args.activity:
-            print("release-ops: activity is required", file=sys.stderr)
+        if args.time_cmd in ("start", "check", "stop", "call", "seal", "add") and not args.step:
+            print("release-ops: step is required", file=sys.stderr)
             return 2
         if args.time_cmd == "add" and args.minutes is None:
             print("release-ops: add requires --minutes", file=sys.stderr)
             return 2
-        r = user_time.run(ctx, registry, args.time_cmd, args.activity, args.mode, args.minutes, args.note)
+        r = user_time.run(ctx, registry, args.time_cmd, args.step, args.mode, args.minutes, args.note)
         for line in r.out:
             print(line)
         for line in r.err:
             print(line, file=sys.stderr)
         return r.code
+    if args.group == "cycle":
+        return _cycle(registry, args)
     if args.group == "ext":
         for name, status, detail in registry.loaded:
             print("%s\t%s\t%s" % (name, status, detail))

@@ -19,11 +19,11 @@ class UserTimeTest(TempRoot):
     def setUp(self):
         super().setUp()
         self.settings["user_time"] = {"enabled": True, "daily_minutes": 40, "weekly_minutes": 180, "warn_before_minutes": 10,
-                                      "tracked_activities": ["review"], "charge_only_activities": ["batch"], "manual_only_activities": ["chat"]}
+                                      "attended": ["review"], "autonomous": ["batch"], "manual_only": ["chat"]}
         self.reg = self.registry()
 
-    def run_cmd(self, cmd, activity=None, now="2026-11-30T09:00:00" + TZ, **kw):
-        r = ut.run(self.ctx(now), self.reg, cmd, activity, **kw)
+    def run_cmd(self, cmd, step=None, now="2026-11-30T09:00:00" + TZ, **kw):
+        r = ut.run(self.ctx(now), self.reg, cmd, step, **kw)
         return r.code, "\n".join(r.out), "\n".join(r.err)
 
     def test_session_records_minutes_and_status(self):
@@ -52,9 +52,9 @@ class UserTimeTest(TempRoot):
         self.assertEqual(self.run_cmd("start", "review", now="2026-11-30T10:00:00" + TZ)[0], ut.EXIT_LIMIT)
         self.assertEqual(self.run_cmd("start", "review", now="2026-12-01T06:00:00" + TZ)[0], 0)      # new day, same week
 
-    def test_invalid_activity_and_unstopped_session(self):
+    def test_invalid_step_and_unstopped_session(self):
         self.assertEqual(self.run_cmd("start", "nope")[0], 1)
-        self.assertEqual(self.run_cmd("call", "review")[0], 1)               # review is timed, not call-only
+        self.assertEqual(self.run_cmd("call", "review")[0], 1)               # review is attended, not autonomous
         self.run_cmd("start", "review")
         self.run_cmd("start", "review", now="2026-11-30T09:50:00" + TZ)      # the first was never stopped: 0 minutes
         events = json.loads((self.ctx().state_dir / "user-time" / "ledger.json").read_text())["events"]
@@ -90,7 +90,7 @@ class UserTimeTest(TempRoot):
     def test_work_accounted_hook_feeds_user_time_when_configured(self):
         from release_ops.core.config import load_config
         from release_ops.ext.loader import load_extensions
-        self.settings["user_time"]["wait_activity"] = "chat"
+        self.settings["user_time"]["wait_step"] = "chat"
         self.write_settings()
         reg = load_extensions(load_config(self.root, cwd=self.cwd, environ={}))
         failed = reg.emit("work.accounted", self.ctx(), {"work_id": "W-1", "wait_minutes": 7, "event_id": "wait:W-1"})

@@ -1,18 +1,19 @@
-"""Human time budget: how long a person spends in tracked activities; warns near the limit and stops at it.
+"""Human time budget: how long a person spends in attended steps; warns near the limit and stops at it.
 
-Commands (see `run`): start / check / stop / call / ack / status / add / seal. Exit codes: 0 = go, 4 = near the limit (ask the
-person first, then `ack`), 3 = limit reached (save and leave), 1 = bad activity, 2 = nothing to stop.
+Steps are `attended` (a person is present: start / check / stop) or `autonomous` (the AI works alone: `call` only). Commands (see `run`): start / check / stop / call / ack / status / add / seal. Exit codes: 0 = go, 4 = near the limit (ask the
+person first, then `ack`), 3 = limit reached (save and leave), 1 = bad step, 2 = nothing to stop.
 
 - `enabled: false` (default) switches only the limits: time is still recorded and shown, but nothing is blocked or warned.
 - A day and a week reset like the usage budget (settings `reset`): the day runs reset.time to reset.time.
 - Every `start` or `call` charges `call_minutes`; a timed session is wall-clock from `start` to `stop`. A session that was
   never stopped is closed at the next `start` with 0 minutes (its end is unknown).
-- Watched files (registered `WatchedFile` plug-ins): an activity seals the file's sha256 when it ends; if the file differs at
+- Watched files (registered `WatchedFile` plug-ins): an step seals the file's sha256 when it ends; if the file differs at
   the next `start`/`call`, something else changed it and `external_change_minutes` is charged once per change.
 - Activation checks (registered `ActivationCheck` plug-ins): when one says "not active" nothing is recorded or checked.
+- Step kinds come from settings (`attended`, `autonomous`, `manual_only`) and from registered cycles (`registry.cycles`).
 - Waiting time announced by a finished work (hook `work.accounted`) can be added with `add_wait` (idempotent by event id).
 Files (folder name = setting `user_time.folder`): <state>/<folder>/ledger.json, todo-free seals in seals.json,
-sessions in <state>/timers/<prefix><activity>.json. Event ids start with setting `user_time.id_prefix`.
+sessions in <state>/timers/<prefix><step>.json. Event ids start with setting `user_time.id_prefix`.
 """
 import hashlib
 import json
@@ -28,18 +29,18 @@ from release_ops.ledger import ledger as led
 EXIT_LIMIT = 3
 EXIT_NEAR = 4
 DEFAULTS = {"enabled": False, "daily_minutes": None, "weekly_minutes": None, "call_minutes": 1, "warn_before_minutes": 10,
-            "tracked_activities": [], "charge_only_activities": [], "manual_only_activities": [], "external_change_minutes": 10,
+            "attended": [], "autonomous": [], "manual_only": [], "external_change_minutes": 10,
             "folder": "user-time", "session_prefix": "user-", "id_prefix": "user",
             "external_label": "external-change"}   # id fragment and mode of a charge for a watched-file change
 
 MESSAGES = {
-    "invalid": "%(activity)s is not valid for %(cmd)s (timed: %(tracked)s; call only: %(charge_only)s)",
-    "near": "Time limit is near: %(items)s. If you continue, the activity ends with a warning as soon as the limit is reached. "
+    "invalid": "%(step)s is not valid for %(cmd)s (attended: %(attended)s; autonomous: %(autonomous)s)",
+    "near": "Time limit is near: %(items)s. If you continue, the step ends with a warning as soon as the limit is reached. "
             "Ask the person to choose continue or stop. On continue run `ack` and go on; otherwise save and end.",
     "reached": "Time limit reached: %(reasons)s. The daily limit reopens at %(next_day)s and the weekly limit at %(next_week)s. "
-               "Save any work in progress and end this activity.",
-    "external": "note: %(path)s was changed outside the tracked activities; %(minutes)g min charged",
-    "external_note": "%(path)s changed outside tracked activities",
+               "Save any work in progress and end this step.",
+    "external": "note: %(path)s was changed outside the attended steps; %(minutes)g min charged",
+    "external_note": "%(path)s changed outside attended steps",
     "inactive": "user_time is inactive: %(reason)s",
     "today": "today", "week": "this week",
 }
@@ -125,20 +126,20 @@ class Store:
         except (OSError, ValueError):
             return {}
 
-    def seal(self, path, activity, now):
+    def seal(self, path, step, now):
         digest = digest_of(path)
         if digest is None:
             return
         seals = self.seals()
-        seals[str(path)] = {"sha256": digest, "sealed_at": now.isoformat(timespec="seconds"), "activity": activity}
+        seals[str(path)] = {"sha256": digest, "sealed_at": now.isoformat(timespec="seconds"), "step": step}
         _atomic_write(self.seal_path, seals)
 
-    def session_path(self, activity):
-        return self.timers / (self.settings["session_prefix"] + activity + ".json")
+    def session_path(self, step):
+        return self.timers / (self.settings["session_prefix"] + step + ".json")
 
-    def session(self, activity):
+    def session(self, step):
         try:
-            return json.loads(self.session_path(activity).read_text(encoding="utf-8"))
+            return json.loads(self.session_path(step).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
@@ -177,7 +178,7 @@ class Result:
         return self
 
 
-def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, settings=None, messages=None):
+def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, settings=None, messages=None):
     """One command. Returns a Result (code, out lines, err lines). `settings`/`messages` let a plug-in keep its own wording."""
     s = deep_settings(ctx, settings)
     m = dict(MESSAGES, **(messages or {}))
@@ -189,29 +190,31 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
             if cmd in ("status", "add"):
                 res.out.append(m["inactive"] % {"reason": reason})
             if cmd in ("start", "call"):
-                registry.emit("activity.counted", ctx, {"activity": activity, "mode": mode})
+                registry.emit("step.counted", ctx, {"step": step, "mode": mode})
             return res.finish(0)
     store = Store(ctx, s)
-    tracked, charge_only, manual_only = s["tracked_activities"], s["charge_only_activities"], s["manual_only_activities"]
+    attended = list(s["attended"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "attended"]
+    autonomous = list(s["autonomous"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "autonomous"]
+    manual_only = s["manual_only"]
     watched = [p for w in registry.watched_files for p in w.paths(ctx)]
     stamp = now.isoformat(timespec="seconds")
     pre = s["id_prefix"]
 
     if cmd == "call":
-        valid = activity in charge_only
+        valid = step in autonomous
     elif cmd == "seal":
-        valid = activity in tracked or activity in charge_only
+        valid = step in attended or step in autonomous
     elif cmd == "add":
-        valid = activity in tracked or activity in manual_only
+        valid = step in attended or step in manual_only
     elif cmd in ("start", "check", "stop"):
-        valid = activity in tracked
+        valid = step in attended
     else:
         valid = True
     if not valid:
-        res.err.append(m["invalid"] % {"activity": activity, "cmd": cmd, "tracked": ", ".join(tracked), "charge_only": ", ".join(charge_only)})
+        res.err.append(m["invalid"] % {"step": step, "cmd": cmd, "attended": ", ".join(attended), "autonomous": ", ".join(autonomous)})
         return res.finish(1)
     if cmd in ("start", "call"):
-        registry.emit("activity.counted", ctx, {"activity": activity, "mode": mode})
+        registry.emit("step.counted", ctx, {"step": step, "mode": mode})
 
     def exceeded(day, week):
         if not s.get("enabled"):
@@ -245,15 +248,15 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
         return m["near"] % {"items": " · ".join(t for _, t in items)}
 
     def charge_call():
-        store.append({"id": "%s:call:%s:%s" % (pre, activity, stamp), "skill": activity, "mode": "call", "started": stamp, "ended": stamp,
+        store.append({"id": "%s:call:%s:%s" % (pre, step, stamp), "skill": step, "mode": "call", "started": stamp, "ended": stamp,
                       "minutes": s["call_minutes"], "stale": False})
 
     def record(sess, stale=False):
         started, mins = _elapsed(sess, now)
         mins = 0.0 if stale else mins
-        store.append({"id": "%s:%s:%s" % (pre, activity, sess["started"]), "skill": activity, "mode": sess.get("mode"), "started": sess["started"],
+        store.append({"id": "%s:%s:%s" % (pre, step, sess["started"]), "skill": step, "mode": sess.get("mode"), "started": sess["started"],
                       "ended": stamp, "minutes": mins, "stale": stale})
-        store.session_path(activity).unlink(missing_ok=True)
+        store.session_path(step).unlink(missing_ok=True)
         return mins
 
     def check_watched():
@@ -262,17 +265,17 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
             digest, seal = digest_of(path), store.seals().get(str(path))
             if digest is None or seal is None or seal["sha256"] == digest:
                 if seal is None:
-                    store.seal(path, activity, now)
+                    store.seal(path, step, now)
                 continue
             if mins:
-                store.append({"id": "%s:%s:%s" % (pre, s["external_label"], digest), "skill": activity, "mode": "external-" + s["external_label"].replace("external-", ""), "started": stamp,
+                store.append({"id": "%s:%s:%s" % (pre, s["external_label"], digest), "skill": step, "mode": "external-" + s["external_label"].replace("external-", ""), "started": stamp,
                               "ended": stamp, "minutes": mins, "stale": False, "note": m["external_note"] % {"path": path}})
                 res.err.append(m["external"] % {"path": Path(path).name, "minutes": mins})
-            store.seal(path, activity, now)
+            store.seal(path, step, now)
 
     def seal_all():
         for path in watched:
-            store.seal(path, activity, now)
+            store.seal(path, step, now)
 
     h = store.lock()
     try:
@@ -286,12 +289,12 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
             if minutes < 0:
                 res.err.append("--minutes must not be negative")
                 return res.finish(1)
-            store.append({"id": "%s:manual:%s:%s" % (pre, activity, stamp), "skill": activity, "mode": "manual", "started": stamp, "ended": stamp,
+            store.append({"id": "%s:manual:%s:%s" % (pre, step, stamp), "skill": step, "mode": "manual", "started": stamp, "ended": stamp,
                           "minutes": minutes, "stale": False, "note": note})
             res.out.append("added %g minutes" % minutes)
             return res.finish(0)
         if cmd == "ack":
-            sessions = [x for x in (store.session(k) for k in tracked) if x]
+            sessions = [x for x in (store.session(k) for k in attended) if x]
             extra = max([_elapsed(x, now)[1] for x in sessions], default=0.0)
             day, week = usage(events, ctx, now, extra)
             items = near(day, week)
@@ -309,7 +312,7 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
         if cmd == "seal":
             seal_all()
             return res.finish(0)
-        session = store.session(activity)
+        session = store.session(step)
         if cmd == "start":
             if session:   # an earlier session was never stopped: count it as 0 minutes, then go on
                 record(session, stale=True)
@@ -325,7 +328,7 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
                 return res.finish(EXIT_NEAR)
             charge_call()
             store.timers.mkdir(parents=True, exist_ok=True)
-            store.session_path(activity).write_text(json.dumps({"skill": activity, "mode": mode, "started": stamp}) + "\n", encoding="utf-8")
+            store.session_path(step).write_text(json.dumps({"skill": step, "mode": mode, "started": stamp}) + "\n", encoding="utf-8")
             return res.finish(0)
         if cmd == "check":
             extra = _elapsed(session, now)[1] if session else 0.0
@@ -341,7 +344,7 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
             return res.finish(0)
         if cmd == "stop":
             if not session:
-                res.err.append("no open %s session; nothing recorded" % activity)
+                res.err.append("no open %s session; nothing recorded" % step)
                 return res.finish(2)
             mins = record(session)
             seal_all()
@@ -357,14 +360,14 @@ def run(ctx, registry, cmd, activity=None, mode=None, minutes=None, note=None, s
         h.close()
 
 
-def add_wait(ctx, activity, minutes, event_id, note, settings=None):
+def add_wait(ctx, step, minutes, event_id, note, settings=None):
     """Record waiting time announced by a finished work. Idempotent by `event_id` (a repeated hook call adds nothing)."""
     s = deep_settings(ctx, settings)
     store = Store(ctx, s)
     stamp = ctx.now.isoformat(timespec="seconds")
     h = store.lock()
     try:
-        return store.append({"id": "%s:%s" % (s["id_prefix"], event_id), "skill": activity, "mode": "manual", "started": stamp, "ended": stamp,
+        return store.append({"id": "%s:%s" % (s["id_prefix"], event_id), "skill": step, "mode": "manual", "started": stamp, "ended": stamp,
                              "minutes": minutes, "stale": False, "note": note})
     finally:
         unlock(h)

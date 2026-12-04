@@ -47,10 +47,10 @@ def load_extensions(config, registry=None):
             else:
                 registry.loaded.append((ep.name, "ok", "entry point"))
     user_cfg = config.get("user_time")
-    wait_activity = user_cfg.get("wait_activity") if isinstance(user_cfg, dict) else None
-    if wait_activity:       # waiting time announced by finished works is added to the human time budget
+    wait_step = user_cfg.get("wait_step") if isinstance(user_cfg, dict) else None
+    if wait_step:       # waiting time announced by finished works is added to the human time budget
         def add_wait_hook(event, ctx, payload):
             from release_ops.ledger import user_time
-            user_time.add_wait(ctx, wait_activity, payload["wait_minutes"], payload["event_id"], "wait in %s" % payload["work_id"])
+            user_time.add_wait(ctx, wait_step, payload["wait_minutes"], payload["event_id"], "wait in %s" % payload["work_id"])
         registry.on("work.accounted", add_wait_hook)
     return registry
