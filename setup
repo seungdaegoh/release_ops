@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+python3 -m pip install -e "$repo_dir"
+exec release-ops --root "$PWD" setup "$@"

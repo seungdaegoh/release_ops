@@ -40,7 +40,7 @@ class TwoDevicesTest(TempRoot):
         lines = [json.loads(l) for l in gate.decisions_path(self.ctx()).read_text(encoding="utf-8").splitlines()]
         self.assertEqual([l["limits"]["tokens"] for l in lines], [100_000_000, 50_000_000])
         self.assertEqual([[s[0] for s in l["config_sources"]] for l in lines],
-                         [["defaults", "settings file"], ["defaults", "settings file", "server"]])
+                         [["defaults", "legacy settings"], ["defaults", "legacy settings", "server"]])
 
 
 if __name__ == "__main__":

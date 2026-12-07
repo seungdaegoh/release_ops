@@ -30,6 +30,26 @@ class LedgerTest(TempRoot):
         with self.assertRaises(ValueError):
             led.write_ledger(ctx, usage("e1", 2, 1, "2026-11-29T09:00:00" + TZ))
 
+    def test_legacy_transcript_replay_keeps_the_original_event(self):
+        ctx = self.ctx()
+        old = usage("turn:p1", 35, 0.25, "2026-11-29T09:00:00" + TZ)
+        old.update(source="ops/session_usage.py:s1", basis="measured_session_transcript", tokens_known=True, cache_read_tokens=12)
+        led.write_ledger(ctx, old)
+        replay = dict(old, source="release_ops_ext.claude_code:s1", spans=[["2026-11-29T08:45:00" + TZ, "2026-11-29T09:00:00" + TZ]], span_basis="measured")
+        self.assertEqual(led.write_ledger(ctx, replay)["events"], [old])
+        with self.assertRaises(ValueError):
+            led.write_ledger(ctx, dict(replay, tokens=36))
+
+    def test_unknown_ledger_version_is_preserved(self):
+        ctx = self.ctx()
+        path = led.ledger_path(ctx)
+        path.parent.mkdir(parents=True)
+        original = '{"schema_version": 99, "events": []}\n'
+        path.write_text(original)
+        with self.assertRaisesRegex(ValueError, "schema_version"):
+            led.write_ledger(ctx)
+        self.assertEqual(path.read_text(), original)
+
     def test_bad_usage_is_refused(self):
         ctx = self.ctx()
         for bad in (usage("x", -1, 0, "2026-11-29T09:00:00" + TZ), {"id": "y", "tokens": 1, "execution_hours": 0, "at": "2026-11-29T09:00:00", "source": "t"}):
@@ -85,7 +105,7 @@ class GateTest(TempRoot):
         self.assertTrue(result["allowed"])
         line = json.loads(gate.decisions_path(ctx).read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual((line["allowed"], line["policy_version"], line["limits"]["tokens"]), (True, "t1", 100_000_000))
-        self.assertEqual(line["config_sources"][1][0], "settings file")
+        self.assertEqual(line["config_sources"][1][0], "legacy settings")
 
     def test_daily_window_follows_the_reset_time(self):
         self.settings["daily_limits"] = {"tokens": 100}

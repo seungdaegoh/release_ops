@@ -2,9 +2,10 @@
 
 Layers, later ones win, merged key by key (dicts merge, lists are replaced as a whole, `null` = unset, not unlimited):
   1. built-in DEFAULTS
-  2. the settings file: `--config`, else $RELEASE_OPS_CONFIG, else `<root>/release_ops.json` (when present)
-  3. injected layers (for example settings pushed by a server for the current user), in the order given
-  4. `config.json` in the current directory only (the user's quick overrides; no other folder is searched)
+  2. legacy workspace `release_ops.json`
+  3. legacy `config.json` in the current directory
+  4. workspace `ops.json` (the user's settings)
+  5. injected layers and `--config` / $RELEASE_OPS_CONFIG (server-owned settings win)
 
 Token limits can be written in millions (`tokens_m: 100`) or raw (`tokens: 100000000`); inside one layer `tokens_m` wins.
 Each layer is normalized to raw tokens *before* merging, so a later `tokens` correctly replaces an earlier `tokens_m`.
@@ -111,26 +112,39 @@ class Config:
 
 
 def load_config(root, config_path=None, layers=(), cwd=None, environ=None):
-    """`layers`: iterable of (label, dict) injected between the settings file and ./config.json."""
+    """Load user settings first and server-injected settings last.
+
+    `layers` are trusted injected layers. `config_path` and RELEASE_OPS_CONFIG
+    are also trusted server-owned overlays and therefore cannot be overridden
+    by a workspace file.
+    """
     environ = os.environ if environ is None else environ
     data = copy.deepcopy(DEFAULTS)
     sources = [("defaults", None)]
-    chosen = config_path or environ.get("RELEASE_OPS_CONFIG")
-    file_path = Path(chosen) if chosen else Path(root) / "release_ops.json"
-    if chosen and not file_path.is_file():
-        raise ConfigError("settings file not found: %s" % file_path)
-    loaded = None
-    if file_path.is_file():
-        data = deep_merge(data, _normalized(read_json_object(file_path)))
-        sources.append(("settings file", file_path.resolve()))
-        loaded = file_path.resolve()
+    root = Path(root)
+    legacy = root / "release_ops.json"
+    modern = root / "ops.json"
+    if legacy.is_file():
+        data = deep_merge(data, _normalized(read_json_object(legacy)))
+        sources.append(("legacy settings", legacy.resolve()))
+    local = Path(cwd if cwd is not None else Path.cwd()) / "config.json"
+    if local.is_file():
+        data = deep_merge(data, _normalized(read_json_object(local)))
+        sources.append(("./config.json", local.resolve()))
+    if modern.is_file():
+        data = deep_merge(data, _normalized(read_json_object(modern)))
+        sources.append(("ops.json", modern.resolve()))
     for label, layer in layers:
         data = deep_merge(data, _normalized(layer))
         sources.append((label, None))
-    local = Path(cwd if cwd is not None else Path.cwd()) / "config.json"
-    if local.is_file() and local.resolve() != loaded:
-        data = deep_merge(data, _normalized(read_json_object(local)))
-        sources.append(("./config.json", local.resolve()))
+    chosen = config_path or environ.get("RELEASE_OPS_CONFIG")
+    if chosen:
+        server_path = Path(chosen)
+        if not server_path.is_file():
+            raise ConfigError("settings file not found: %s" % server_path)
+        if not any(path == server_path.resolve() for _, path in sources if path):
+            data = deep_merge(data, _normalized(read_json_object(server_path)))
+            sources.append(("server settings", server_path.resolve()))
     data["limits"] = normalize_limits(data.get("limits"))
     data["daily_limits"] = normalize_limits(data.get("daily_limits"))
     return Config(data, sources)

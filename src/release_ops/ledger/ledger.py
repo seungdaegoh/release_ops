@@ -13,6 +13,15 @@ from release_ops.ledger.events import validate
 EMPTY = {"schema_version": 2, "actual": {"tokens": 0, "execution_hours": 0}, "reservations": [], "events": [], "history": []}
 
 
+def _same_legacy_turn(prior, usage):
+    """An old transcript event can be replayed by the new collector with added span evidence."""
+    if not (prior.get("source", "").split("/")[-1].startswith("session_usage.py:")
+            and usage.get("source", "").startswith("release_ops_ext.claude_code:")):
+        return False
+    fields = ("id", "tokens", "execution_hours", "at", "basis", "cache_read_tokens")
+    return all(prior.get(key) == usage.get(key) for key in fields) and prior.get("tokens_known", True) == usage.get("tokens_known", True)
+
+
 def ledger_path(ctx):
     return ctx.state_dir / "autonomy" / "budget-ledger.json"
 
@@ -30,6 +39,8 @@ def week_start(config, at):
 def transition(ledger, config, now, usage=None):
     """Return the ledger rolled to the week of `now` (history keeps every finished week) and, with `usage`, one new event."""
     result = copy.deepcopy(ledger)
+    if result.get("schema_version", 2) != 2:
+        raise ValueError("Unsupported ledger schema_version: %r" % result.get("schema_version"))
     start = week_start(config, now)
     current = start.isoformat()
     result.setdefault("history", [])
@@ -54,7 +65,7 @@ def transition(ledger, config, now, usage=None):
         all_events = result.get("events", []) + [e for h in result["history"] for e in h["events"]]
         prior = next((e for e in all_events if e["id"] == usage["id"]), None)
         if prior:
-            if prior != usage:
+            if prior != usage and not _same_legacy_turn(prior, usage):
                 raise ValueError("Usage ID already exists with different data")
             return result
         target_start = week_start(config, datetime.fromisoformat(usage["at"])).isoformat()
@@ -70,7 +81,10 @@ def transition(ledger, config, now, usage=None):
 def read_ledger(path):
     """The ledger file, or an empty one for a fresh install."""
     if path.exists():
-        return json.loads(path.read_text())
+        ledger = json.loads(path.read_text())
+        if ledger.get("schema_version", 2) != 2:
+            raise ValueError("Unsupported ledger schema_version: %r" % ledger.get("schema_version"))
+        return ledger
     return copy.deepcopy(EMPTY)
 
 

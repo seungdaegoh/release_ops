@@ -1,0 +1,77 @@
+import json
+
+from release_ops.cli import main
+
+
+def test_setup_creates_design_10_1_layout_and_is_idempotent(tmp_path, capsys):
+    root = tmp_path / "project"
+
+    assert main(["--root", str(root), "setup", "--tools", "none"]) == 0
+    first = capsys.readouterr()
+    assert "ops.json:   created" in first.out
+    assert (root / "ops.json").is_file()
+    assert (root / "todo.md").is_file()
+    assert "release-ops: generated plan view" in (root / "todo.md").read_text()
+    assert json.loads((root / "ops" / "attached.json").read_text())["owner"] == "release-ops"
+    assert (root / "ops" / "README.md").is_file()
+
+    assert main(["--root", str(root), "setup", "--tools", "none"]) == 0
+    second = capsys.readouterr()
+    assert "ops.json:   kept existing file" in second.out
+    assert (root / "ops.json").is_file()
+
+
+def test_setup_refuses_to_claim_existing_ops_and_preserves_everything(tmp_path, capsys):
+    root = tmp_path / "project"
+    state = root / "ops"
+    state.mkdir(parents=True)
+    user_file = state / "keep.txt"
+    user_file.write_text("user data\n")
+
+    assert main(["--root", str(root), "setup", "--tools", "none"]) == 2
+    result = capsys.readouterr()
+    assert "not marked as release-ops state" in result.err
+    assert user_file.read_text() == "user data\n"
+    assert not (root / "ops.json").exists()
+    assert not (root / "todo.md").exists()
+
+
+def test_setup_refuses_existing_unowned_todo_before_creating_workspace_files(tmp_path, capsys):
+    root = tmp_path / "project"
+    root.mkdir()
+    todo = root / "todo.md"
+    todo.write_text("# User plan\n")
+
+    assert main(["--root", str(root), "setup", "--tools", "none"]) == 2
+    result = capsys.readouterr()
+    assert "rerun setup with --view" in result.err
+    assert todo.read_text() == "# User plan\n"
+    assert not (root / "ops.json").exists()
+    assert not (root / "ops").exists()
+
+
+def test_setup_state_dir_option_preserves_existing_ops_folder(tmp_path, capsys):
+    root = tmp_path / "project"
+    (root / "ops").mkdir(parents=True)
+    (root / "ops" / "keep.txt").write_text("user data\n")
+    alternate = root / "ops-state"
+
+    assert main(["--root", str(root), "setup", "--state-dir", "ops-state", "--tools", "none"]) == 0
+    capsys.readouterr()
+    assert json.loads((root / "ops.json").read_text())["state_dir"] == str(alternate)
+    assert json.loads((alternate / "attached.json").read_text())["owner"] == "release-ops"
+    assert (root / "ops" / "keep.txt").read_text() == "user data\n"
+
+
+def test_setup_view_option_is_persisted_and_preserves_existing_todo(tmp_path, capsys):
+    root = tmp_path / "project"
+    root.mkdir()
+    todo = root / "todo.md"
+    todo.write_text("# My existing todo\n")
+
+    assert main(["--root", str(root), "setup", "--view", "plans/core.md", "--tools", "none"]) == 0
+    capsys.readouterr()
+    config = json.loads((root / "ops.json").read_text())
+    assert config["plan"]["view"] == "plans/core.md"
+    assert todo.read_text() == "# My existing todo\n"
+    assert (root / "plans/core.md").is_file()

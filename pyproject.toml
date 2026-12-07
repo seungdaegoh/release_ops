@@ -16,3 +16,6 @@ release-ops = "release_ops.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+release_ops = ["skills/**/*.md"]

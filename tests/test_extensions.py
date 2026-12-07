@@ -116,6 +116,6 @@ class EntryPointTest(TempRoot):
         env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "PATH": "/usr/bin:/bin"}
         out = subprocess.run([sys.executable, "-m", "release_ops.cli", "--root", str(self.root), "doctor"], cwd=self.cwd, env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("settings file", out.stdout)
+        self.assertIn("legacy settings", out.stdout)
         self.assertIn("nope_ext", out.stdout)
         self.assertIn("warning:", out.stdout)

@@ -11,6 +11,9 @@ class Registry:
         self.hooks = {}            # event -> [callable]
         self.commands = []
         self.cycles = []           # Cycle objects: the use cases
+        self.stacks = []           # attached stack metadata; source trees are never copied into Core
+        self.skill_dirs = []       # skill documents selected internally by supervise, never tool pointers
+        self.knowledge_dirs = []   # read-only reference directories selected by supervise
         self.span_resolvers = []   # callables (ctx, usage_event) -> [(start, end)] or None, for events stored without spans
         self.deductions = []       # callables (ctx, work_state, start, end) -> {week_start_iso: hours}
         self.config_blocks = {}    # name -> defaults dict: a plug-in's own settings block (its keys are the known keys)
@@ -48,6 +51,21 @@ class Registry:
         if any(c.id == cycle.id for c in self.cycles):
             raise ValueError("cycle %r is already declared" % cycle.id)
         self.cycles.append(cycle)
+
+    def add_stack(self, stack):
+        if any(item.get("name") == stack.get("name") for item in self.stacks):
+            raise ValueError("stack %r is already registered" % stack.get("name"))
+        self.stacks.append(dict(stack))
+
+    def add_skill_dir(self, path):
+        path = str(path)
+        if path not in self.skill_dirs:
+            self.skill_dirs.append(path)
+
+    def add_knowledge(self, path):
+        path = str(path)
+        if path not in self.knowledge_dirs:
+            self.knowledge_dirs.append(path)
 
     def add_config_block(self, name, defaults):
         """Declare a settings block owned by a plug-in. `block(config, name)` returns defaults overridden by the known keys only;

@@ -20,12 +20,24 @@ class ConfigTest(TempRoot):
         self.assertEqual(normalize_limits({"tokens": 5, "tokens_m": 1})["tokens"], 1_000_000)  # tokens_m wins inside one layer
         self.assertEqual(normalize_limits({"tokens": 5})["tokens"], 5)
 
-    def test_layer_order_and_later_raw_tokens_replace_earlier_millions(self):
+    def test_server_layers_win_over_workspace_settings(self):
         self.write_settings()
         (self.cwd / "config.json").write_text(json.dumps({"limits": {"tokens": 7}}), encoding="utf-8")
-        c = self.load(layers=[("server", {"limits": {"execution_hours": 9}})])
-        self.assertEqual(c.limits(), {"tokens": 7, "execution_hours": 9})
-        self.assertEqual([s[0] for s in c.sources], ["defaults", "settings file", "server", "./config.json"])
+        c = self.load(layers=[("server", {"limits": {"tokens": 11, "execution_hours": 9}})])
+        self.assertEqual(c.limits(), {"tokens": 11, "execution_hours": 9})
+        self.assertEqual([s[0] for s in c.sources], ["defaults", "legacy settings", "./config.json", "server"])
+
+    def test_ops_json_wins_over_legacy_and_workspace_override(self):
+        self.write_settings({"limits": {"tokens": 2}})
+        (self.root / "ops.json").write_text(json.dumps({"limits": {"tokens": 5}}), encoding="utf-8")
+        (self.cwd / "config.json").write_text(json.dumps({"limits": {"tokens": 3}}), encoding="utf-8")
+        self.assertEqual(self.load().limits()["tokens"], 5)
+
+    def test_server_config_file_wins_over_ops_json(self):
+        (self.root / "ops.json").write_text(json.dumps({"limits": {"tokens": 5}}), encoding="utf-8")
+        server = self.root / "server.json"
+        server.write_text(json.dumps({"limits": {"tokens": 9}}), encoding="utf-8")
+        self.assertEqual(self.load(config_path=server).limits()["tokens"], 9)
 
     def test_lists_replace_and_null_unsets(self):
         self.settings["extensions"] = ["a", "b"]

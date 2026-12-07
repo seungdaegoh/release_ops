@@ -15,29 +15,32 @@ A small, dependency-free core for tracking AI-assisted work: **work records**, a
 - **Plug-ins** — usage collectors, status sections, hooks and commands attach through a registry. The core never imports
   a plug-in. A collector that fails is reported and never blocks work; a failure is not treated as zero usage.
 
-## Install and try
+## Clone, set up, and try
 
 ```sh
-pip install .            # Python >= 3.9, standard library only
+git clone https://github.com/seungdaegoh/release_ops.git my_project
+cd my_project
+./setup                   # installs this Core checkout, then creates the workspace files
 release-ops doctor       # settings, where each came from, state folder, plug-ins
-release-ops work start chat
-release-ops ledger record --id demo:1 --hours 0.5 --source demo
-release-ops ledger show
-release-ops ledger gate --sample 20000   # exit 0 = may start, 1 = blocked
-release-ops ledger gate --module clarify --record --id call-1 --hours 0.5 --tokens 1234   # samples from the call history; record the call
 ```
+
+`./setup` is safe to repeat. It installs the checkout into the active Python
+environment, then keeps existing user files and refuses to claim an
+unowned `ops/` directory, and supports `--state-dir` and `--view` when those
+paths are already in use. The generated `ops.json` is a settings draft. Set a
+token limit there before asking `supervise` to start AI work; an unset token
+limit keeps the Core gate closed.
 
 ## Settings
 
 Layers, later wins, merged key by key (lists are replaced, `null` = unset):
 
 1. built-in defaults
-2. `release_ops.json` in the project root (or `--config`, or `$RELEASE_OPS_CONFIG`)
-3. layers injected by a host program (for example per-user limits pushed by a server)
-4. `config.json` in the current directory
+2. legacy `release_ops.json` and `config.json` inputs
+3. `ops.json` in the project root
+4. layers injected by a host program; `--config` / `$RELEASE_OPS_CONFIG` wins last
 
-See [release_ops.example.json](release_ops.example.json). State lives in `$RELEASE_OPS_STATE_DIR`, the `state_dir`
-setting, or `<root>/.release_ops/`.
+State lives in `$RELEASE_OPS_STATE_DIR`, the `state_dir` setting, or `<root>/ops/`.
 
 ## Plug-ins
 
