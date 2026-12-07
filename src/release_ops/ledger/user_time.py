@@ -3,7 +3,12 @@
 Steps are `attended` (a person is present: start / check / stop) or `autonomous` (the AI works alone: `call` only). Commands (see `run`): start / check / stop / call / ack / status / add / seal. Exit codes: 0 = go, 4 = near the limit (ask the
 person first, then `ack`), 3 = limit reached (save and leave), 1 = bad step, 2 = nothing to stop.
 
-- `enabled: false` (default) switches only the limits: time is still recorded and shown, but nothing is blocked or warned.
+- Limits are always on; there is no switch (D16). A limit that is `null` does not exist, so with no limits set time is only
+  recorded and shown. A legacy `enabled` key is ignored (`release-ops doctor` warns).
+- `block_cooldown_minutes` (default `null` = off, D17): a `start` refused for a reached limit records the block time T in
+  <folder>/limit-block.json. Starts within the cooldown after T are refused again (exit 3, same T). The first start after it runs
+  temporarily with a warning (the session is marked `granted`; `check` does not stop it); its `stop` (or a later stale close)
+  clears the block, and if the limit still stands the next start is blocked again from its own time.
 - A day and a week reset like the usage budget (settings `reset`): the day runs reset.time to reset.time.
 - Every `start` or `call` charges `call_minutes`; a timed session is wall-clock from `start` to `stop`. A session that was
   never stopped is closed at the next `start` with 0 minutes (its end is unknown).
@@ -28,10 +33,10 @@ from release_ops.ledger import ledger as led
 
 EXIT_LIMIT = 3
 EXIT_NEAR = 4
-DEFAULTS = {"enabled": False, "daily_minutes": None, "weekly_minutes": None, "call_minutes": 1, "warn_before_minutes": 10,
+DEFAULTS = {"daily_minutes": None, "weekly_minutes": None, "call_minutes": 1, "warn_before_minutes": 10,
             "attended": [], "autonomous": [], "manual_only": [], "external_change_minutes": 10,
             "folder": "user-time", "session_prefix": "user-", "id_prefix": "user",
-            "external_label": "external-change"}   # id fragment and mode of a charge for a watched-file change
+            "external_label": "external-change", "block_cooldown_minutes": None}   # id fragment and mode of a charge for a watched-file change
 
 MESSAGES = {
     "invalid": "%(step)s is not valid for %(cmd)s (attended: %(attended)s; autonomous: %(autonomous)s)",
@@ -41,6 +46,10 @@ MESSAGES = {
                "Save any work in progress and end this step.",
     "external": "note: %(path)s was changed outside the attended steps; %(minutes)g min charged",
     "external_note": "%(path)s changed outside attended steps",
+    "blocked": "Time limit reached: %(reasons)s. Blocked at T = %(blocked_at)s; try again after %(retry_at)s. "
+               "The daily limit reopens at %(next_day)s and the weekly limit at %(next_week)s.",
+    "granted": "Time limit used up: %(reasons)s. The cooldown is over, so this step runs temporarily. The next start is blocked again "
+               "while the limit stands. The daily limit reopens at %(next_day)s and the weekly limit at %(next_week)s.",
     "inactive": "user_time is inactive: %(reason)s",
     "today": "today", "week": "this week",
 }
@@ -134,6 +143,22 @@ class Store:
         seals[str(path)] = {"sha256": digest, "sealed_at": now.isoformat(timespec="seconds"), "step": step}
         _atomic_write(self.seal_path, seals)
 
+    @property
+    def block_path(self):
+        return self.ledger.parent / "limit-block.json"
+
+    def block(self):
+        try:
+            return json.loads(self.block_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def write_block(self, data):
+        _atomic_write(self.block_path, data)
+
+    def clear_block(self):
+        self.block_path.unlink(missing_ok=True)
+
     def session_path(self, step):
         return self.timers / (self.settings["session_prefix"] + step + ".json")
 
@@ -217,8 +242,6 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
         registry.emit("step.counted", ctx, {"step": step, "mode": mode})
 
     def exceeded(day, week):
-        if not s.get("enabled"):
-            return []
         out = []
         for key, used, label in (("daily_minutes", day, m["today"]), ("weekly_minutes", week, m["week"])):
             limit = s.get(key)
@@ -228,7 +251,7 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
 
     def near(day, week):
         warn = s.get("warn_before_minutes")
-        if not s.get("enabled") or not warn:
+        if not warn:
             return []
         items = []
         for key, used, label, start in (("daily_minutes", day, m["today"], _day_start(ctx, now)),
@@ -246,6 +269,32 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
 
     def near_text(items):
         return m["near"] % {"items": " · ".join(t for _, t in items)}
+
+    def blocked_text(reasons, blocked_at, retry_at):
+        nd = _day_start(ctx, now) + timedelta(days=1)
+        nw = led.week_start(ctx.config.data, now) + timedelta(days=7)
+        key = "granted" if retry_at is None else "blocked"
+        return m[key] % {"reasons": " · ".join(reasons), "blocked_at": blocked_at.strftime("%m-%d %H:%M") if blocked_at else "",
+                         "retry_at": retry_at.strftime("%m-%d %H:%M") if retry_at else "", "next_day": nd.strftime("%m-%d %H:%M"),
+                         "next_week": nw.strftime("%m-%d %H:%M")}
+
+    def limit_gate(reasons):
+        """A start while a limit stands: (exit code, text, granted). Only with `block_cooldown_minutes`; otherwise a plain refusal."""
+        cool = s.get("block_cooldown_minutes")
+        if not cool:
+            return EXIT_LIMIT, reached_text(reasons), False
+        block = store.block()
+        if block and block.get("granted"):
+            return 0, blocked_text(reasons, None, None), True
+        if block:
+            at = datetime.fromisoformat(block["blocked_at"])
+            if now < at + timedelta(minutes=cool):
+                return EXIT_LIMIT, blocked_text(reasons, at, at + timedelta(minutes=cool)), False
+            block["granted"] = True
+            store.write_block(block)
+            return 0, blocked_text(reasons, None, None), True
+        store.write_block({"blocked_at": stamp, "reasons": reasons, "granted": False})
+        return EXIT_LIMIT, blocked_text(reasons, now, now + timedelta(minutes=cool)), False
 
     def charge_call():
         store.append({"id": "%s:call:%s:%s" % (pre, step, stamp), "skill": step, "mode": "call", "started": stamp, "ended": stamp,
@@ -282,7 +331,7 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
         events = store.events()
         if cmd == "status":
             day, week = usage(events, ctx, now)
-            res.out.append(json.dumps({"enabled": s["enabled"], "used_minutes": {"day": day, "week": week},
+            res.out.append(json.dumps({"used_minutes": {"day": day, "week": week},
                                        "limits": {"daily_minutes": s.get("daily_minutes"), "weekly_minutes": s.get("weekly_minutes")}}, ensure_ascii=False))
             return res.finish(0)
         if cmd == "add":
@@ -315,26 +364,33 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
         session = store.session(step)
         if cmd == "start":
             if session:   # an earlier session was never stopped: count it as 0 minutes, then go on
+                if session.get("granted"):
+                    store.clear_block()
                 record(session, stale=True)
             check_watched()
             day, week = usage(store.events(), ctx, now)
             reasons = exceeded(day, week)
+            granted = False
             if reasons:
-                res.out.append(reached_text(reasons))
-                return res.finish(EXIT_LIMIT)
-            items = near(day, week)
-            if items:
-                res.out.append(near_text(items))
-                return res.finish(EXIT_NEAR)
+                code, text, granted = limit_gate(reasons)
+                res.out.append(text)
+                if code:
+                    return res.finish(code)
+            else:
+                store.clear_block()
+                items = near(day, week)
+                if items:
+                    res.out.append(near_text(items))
+                    return res.finish(EXIT_NEAR)
             charge_call()
             store.timers.mkdir(parents=True, exist_ok=True)
-            store.session_path(step).write_text(json.dumps({"skill": step, "mode": mode, "started": stamp}) + "\n", encoding="utf-8")
+            store.session_path(step).write_text(json.dumps({"skill": step, "mode": mode, "started": stamp, "granted": granted}) + "\n", encoding="utf-8")
             return res.finish(0)
         if cmd == "check":
             extra = _elapsed(session, now)[1] if session else 0.0
             day, week = usage(events, ctx, now, extra)
             reasons = exceeded(day, week)
-            if reasons:
+            if reasons and not (session and session.get("granted")):   # a temporary run goes on until it stops
                 res.out.append(reached_text(reasons))
                 return res.finish(EXIT_LIMIT)
             items = near(day, week)
@@ -347,6 +403,8 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
                 res.err.append("no open %s session; nothing recorded" % step)
                 return res.finish(2)
             mins = record(session)
+            if session.get("granted"):
+                store.clear_block()   # the temporary run is over: the next start is judged again
             seal_all()
             day, week = usage(store.events(), ctx, now)
             reasons = exceeded(day, week)

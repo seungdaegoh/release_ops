@@ -8,10 +8,13 @@ improvement), `render` (markdown views) and the CLI `release-ops solving add|ver
 
 Settings: run_task.max_consecutive_no_improvement_cycles (initial limit, default 3) and run_task.max_no_improvement_cycles
 (maximum, default = initial). Ledger folder: <state>/solving. A host can add reference resolvers
-(`registry` attribute `solving_ref_resolvers`: callables `(ledger, rel) -> Path | None`) for refs that live outside the root.
+(`registry` attribute `solving_ref_resolvers`: callables `(ledger, rel) -> Path | None`) for refs that live outside the root. Refs missing from the tree are confirmed from Git history (same sha256) unless
+setting `solving.git_archive` is false; a host can replace the archive with `registry.solving_ref_archive` (object with has(path, sha256)).
 """
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -138,6 +141,31 @@ class SolvingSchema:
         return errors, warnings
 
 
+class GitArchive:
+    """Ref archive on Git history (D19): a ref missing from the tree is accepted when some commit holds a blob of that path
+    with exactly the recorded sha256. Without git (or outside a repository) nothing is confirmed."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self._seen = {}
+
+    def _git(self, *argv):
+        try:
+            done = subprocess.run(['git', '-C', str(self.root), *argv], capture_output=True)
+        except OSError:
+            return b''
+        return done.stdout if done.returncode == 0 else b''
+
+    def has(self, path, sha):
+        if (path, sha) not in self._seen:
+            commits = self._git('log', '--all', '--format=%H', '--', path).decode().split()
+            # ':./' keeps the path relative to the root, also when the root is below the repository top.
+            self._seen[path, sha] = any(
+                self._git('cat-file', '-t', '%s:./%s' % (c, path)).strip() == b'blob'
+                and hashlib.sha256(self._git('cat-file', 'blob', '%s:./%s' % (c, path))).hexdigest() == sha for c in commits)
+        return self._seen[path, sha]
+
+
 class SolvingLedger(AuditLedger):
     """AuditLedger with the solving vocabulary; `gate` and `render` live here."""
 
@@ -222,8 +250,12 @@ def _summary(e):
 
 
 def _ledger(ctx, registry):
-    return SolvingLedger(ctx.state_dir / 'solving', ctx.root, getattr(registry, 'solving_ref_resolvers', ()),
-                         clock=lambda: ctx.now.isoformat(timespec='seconds'))
+    ledger = SolvingLedger(ctx.state_dir / 'solving', ctx.root, getattr(registry, 'solving_ref_resolvers', ()),
+                           clock=lambda: ctx.now.isoformat(timespec='seconds'))
+    ledger.archive = getattr(registry, 'solving_ref_archive', None)
+    if ledger.archive is None and (ctx.config.get('solving') or {}).get('git_archive', True):
+        ledger.archive = GitArchive(ctx.root)
+    return ledger
 
 
 def _limits(ctx, config_file=None):
@@ -250,6 +282,8 @@ def run_command(ctx, registry, args):
                 print('warning:', w)
             for x in errors:
                 print('error:', x)
+            if ledger.confirmed_from_archive:
+                print('note: %d missing refs confirmed from Git history (same sha256)' % len(ledger.confirmed_from_archive))
             print('verify %s (%d events, %d errors, %d warnings)' % ('FAILED' if errors else 'OK', len(ledger.events()), len(errors), len(warnings)))
             return 1 if errors else 0
         elif args.solving_cmd == 'show':

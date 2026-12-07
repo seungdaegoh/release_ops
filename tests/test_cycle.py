@@ -44,7 +44,7 @@ class CycleTest(TempRoot):
         self.assertEqual(ut.run(ctx, reg, "start", "work").code, 1)                 # autonomous steps are not timed
 
     def test_autonomous_step_is_never_cut_off_by_the_person_limit(self):
-        self.settings["user_time"] = {"enabled": True, "daily_minutes": 5, "weekly_minutes": 5}
+        self.settings["user_time"] = {"daily_minutes": 5, "weekly_minutes": 5}
         reg = Registry()
         reg.add_cycle(talk_work())
         ctx = self.ctx("2026-11-30T09:00:00" + TZ)

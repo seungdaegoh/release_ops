@@ -81,6 +81,14 @@ class AuditLedger:
         self.key = schema.stream_key
         self.path = self.dir / "ledger.jsonl"
         self.clock = clock or now_iso
+        # Optional ref archive (D19): an object with has(path, sha256) -> bool. A ref that is missing from the tree passes when
+        # the archive holds exactly the recorded content (for example Git history). The core knows no archive kind.
+        self.archive = None
+        self.confirmed_from_archive = set()
+
+    def archived(self, ref):
+        path, sha = ref.get("path"), ref.get("sha256")
+        return bool(self.archive and path and sha and self.archive.has(path, sha))
 
     # ---- reading
     def ref_path(self, rel):
@@ -198,7 +206,7 @@ class AuditLedger:
                 bad.append("ref use must be one of %s" % (USES,))
             if r.get("use") == "basis" and (r.get("reserved") or self._reserved(r["path"])):
                 bad.append("reserved evaluation data cannot be a basis: %s" % r["path"])
-            if r.get("use") == "basis" and not self.ref_path(r["path"]).exists():
+            if r.get("use") == "basis" and not self.ref_path(r["path"]).exists() and not self.archived(r):
                 bad.append("basis ref does not exist: %s" % r["path"])
         bad.extend(s.check(e, prior, self))
         return bad
@@ -208,6 +216,7 @@ class AuditLedger:
 
     def verify(self, strict=False):
         errors, warnings = [], []
+        self.confirmed_from_archive = set()
         events = self.events()
         prev = GENESIS
         for i, e in enumerate(events):
@@ -229,6 +238,9 @@ class AuditLedger:
             for r in e.get("refs", []):
                 full = self.ref_path(r.get("path", ""))
                 if not full.exists():
+                    if self.archived(r):
+                        self.confirmed_from_archive.add((r["path"], r["sha256"]))
+                        continue
                     errors.append("seq %s: ref %s does not resolve" % (e["seq"], r.get("path")))
                 elif full.is_file() and r.get("sha256") and file_sha256(full) != r["sha256"]:
                     (errors if strict else warnings).append("seq %s: ref %s changed since it was recorded" % (e["seq"], r["path"]))

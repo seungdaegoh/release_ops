@@ -68,6 +68,19 @@ class ExtensionTest(TempRoot):
         self.assertEqual((out.returncode, out.stdout), (0, ""))
 
 
+class ConfigBlockTest(TempRoot):
+    def test_block_keeps_known_keys_and_doctor_names_unknown_ones(self):
+        reg = self.registry()
+        reg.add_config_block("handoff", {"auto_run_minutes": 20})
+        with self.assertRaises(ValueError):
+            reg.add_config_block("handoff", {})
+        self.settings["handoff"] = {"auto_run_minute": 5, "auto_run_minutes": 30}
+        self.settings["user_time"] = {"enabled": True}
+        cfg = self.ctx().config
+        self.assertEqual(reg.block(cfg, "handoff"), {"auto_run_minutes": 30})
+        self.assertEqual(len(reg.unknown_config_keys(cfg)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 

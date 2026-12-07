@@ -23,12 +23,20 @@ Rules the tool keeps:
 - finish --report FILE puts `work_id: <id>` into the report; with settings `work.report_hours_line` (a template with
   `%(hours)s`, e.g. "execution_hours: %(hours)s (measured)") it also puts the measured working time there (a line that starts
   the same way is replaced). The work.finished hook payload carries `elapsed_hours` and `report_paths`.
+- `exec ENTRYPOINT [--title T] -- COMMAND ...` runs a command as one new work: the work is started, the command runs with
+  RELEASE_OPS_WORK_ID (plus the names in settings `work.exec_env_aliases`) set to its work_id, and the work is finished
+  `completed` (exit 0) or `failed`; the command's exit code is returned. If the work cannot be started the command still runs,
+  unlinked.
 - A failed write exits 1 with a one-line message and no traceback; callers keep working (the record is a log).
 """
+import argparse
+import contextlib
+import io
 import json
 import os
 import re
 import secrets
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta
@@ -150,6 +158,8 @@ def elapsed_seconds(state, at=None):
 # ---------------------------------------------------------------- storage
 
 class Store:
+    clock = None   # callable -> aware datetime; tests inject it for `exec`
+
     def __init__(self, ctx, registry=None, id_factory=None):
         self.ctx = ctx
         self.registry = registry or Registry()
@@ -503,6 +513,43 @@ def cmd_finish(store, args, at):
     return code
 
 
+def cmd_exec(store, args, at):
+    command = list(getattr(args, "command", None) or [])
+    if not command:
+        print("work: exec needs a command after --", file=sys.stderr)
+        return EXIT_BAD
+    work_id = None
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            _start(store, argparse_ns(entrypoint=args.entrypoint, title=args.title or "", new=True, task=None, parent=None, force=False), at)
+        lines = buf.getvalue().strip().splitlines()
+        work_id = lines[-1] if lines else None
+    except (RecordError, OSError) as exc:
+        print("work: not started (%s); the command runs without a link" % exc, file=sys.stderr)
+    env = dict(os.environ)
+    if work_id:
+        names = ["RELEASE_OPS_WORK_ID"] + list((store.ctx.config.get("work") or {}).get("exec_env_aliases") or [])
+        env.update({n: work_id for n in names})
+    rc = 127
+    try:
+        rc = subprocess.run(command, env=env).returncode
+    except OSError as exc:
+        print("work: command could not start: %s" % exc, file=sys.stderr)
+    finally:
+        if work_id:
+            try:
+                end = store.clock() if store.clock else max(at, datetime.now(at.tzinfo))   # the command took real time
+                cmd_finish(store, argparse_ns(work_id=work_id, outcome="completed" if rc == 0 else "failed", report=[], note=""), end)
+            except (RecordError, OSError) as exc:
+                print("work: %s not finished (%s)" % (work_id, exc), file=sys.stderr)
+    return rc
+
+
+def argparse_ns(**kw):
+    return argparse.Namespace(**kw)
+
+
 def describe(state, at):
     out = dict(state)
     out["elapsed_hours"] = round(elapsed_seconds(state, at) / 3600, 4)
@@ -569,7 +616,17 @@ def cmd_summary(store, args, at):
 
 
 COMMANDS = {"account": cmd_account, "start": cmd_start, "checkpoint": cmd_checkpoint, "pause": cmd_pause, "resume": cmd_resume,
-            "finish": cmd_finish, "status": cmd_status, "list": cmd_list, "recover": cmd_recover, "summary": cmd_summary}
+            "finish": cmd_finish, "exec": cmd_exec, "status": cmd_status, "list": cmd_list, "recover": cmd_recover, "summary": cmd_summary}
+
+
+def split_exec(argv):
+    """`work exec ENTRY [--title T] -- COMMAND ...`: everything after the first `--` is the command (argparse must not see it).
+    Returns (argv without the command, command)."""
+    argv = list(argv)
+    if "exec" in argv and "--" in argv:
+        cut = argv.index("--")
+        return argv[:cut], argv[cut + 1:]
+    return argv, []
 
 
 def add_arguments(sub):
@@ -595,6 +652,9 @@ def add_arguments(sub):
     p.add_argument("--outcome", choices=OUTCOMES, default="completed")
     p.add_argument("--report", action="append")
     p.add_argument("--note")
+    p = sub.add_parser("exec", help="run a command as one work: exec ENTRYPOINT [--title T] -- COMMAND ...")
+    p.add_argument("entrypoint")
+    p.add_argument("--title")
     p = sub.add_parser("status")
     p.add_argument("work_id", nargs="?")
     p = sub.add_parser("list")
@@ -607,10 +667,11 @@ def add_arguments(sub):
     p.add_argument("--apply", action="store_true")
 
 
-def run(ctx, registry, args, id_factory=None):
+def run(ctx, registry, args, id_factory=None, clock=None):
     """Run one `work` sub-command (args from add_arguments). Returns the exit code."""
     at = ctx.now
     store = Store(ctx, registry, id_factory)
+    store.clock = clock
     try:
         return COMMANDS[args.work_cmd](store, args, at)
     except RecordError as exc:

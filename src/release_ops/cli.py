@@ -153,6 +153,8 @@ def _doctor(ctx, registry):
         print("cycle:      %s  %s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
     for warning in registry.warnings:
         print("warning:    " + warning)
+    for key in registry.unknown_config_keys(ctx.config):
+        print("warning:    unknown or removed setting: " + key)
     return 0
 
 
@@ -163,10 +165,12 @@ def main(argv=None, id_factory=None):
     pre.add_argument("--config")
     pre.add_argument("--now")
     known, _ = pre.parse_known_args(argv)
+    argv, command = work.split_exec(argv)                  # a command after `--` (work exec) is never parsed as options
     try:
         config = load_config(known.root, config_path=known.config)
         registry = load_extensions(config)
         args = build_parser(registry).parse_args(argv)
+        args.command = command
         now = datetime.fromisoformat(args.now) if args.now else None
         ctx = Context.create(args.root, config=config, now=now)
     except ConfigError as e:

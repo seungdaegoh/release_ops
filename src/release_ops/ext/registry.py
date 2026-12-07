@@ -13,6 +13,7 @@ class Registry:
         self.cycles = []           # Cycle objects: the use cases
         self.span_resolvers = []   # callables (ctx, usage_event) -> [(start, end)] or None, for events stored without spans
         self.deductions = []       # callables (ctx, work_state, start, end) -> {week_start_iso: hours}
+        self.config_blocks = {}    # name -> defaults dict: a plug-in's own settings block (its keys are the known keys)
         self.loaded = []           # (module, status, detail)
         self.warnings = []
 
@@ -47,6 +48,25 @@ class Registry:
         if any(c.id == cycle.id for c in self.cycles):
             raise ValueError("cycle %r is already declared" % cycle.id)
         self.cycles.append(cycle)
+
+    def add_config_block(self, name, defaults):
+        """Declare a settings block owned by a plug-in. `block(config, name)` returns defaults overridden by the known keys only;
+        `release-ops doctor` warns about any other key in that block (a typo must not pass silently)."""
+        if name in self.config_blocks:
+            raise ValueError("settings block %r is already declared" % name)
+        self.config_blocks[name] = dict(defaults)
+
+    def block(self, config, name):
+        values = dict(self.config_blocks[name])
+        given = config.get(name) or {}
+        values.update({k: v for k, v in given.items() if k in values})
+        return values
+
+    def unknown_config_keys(self, config):
+        found = ["%s.%s" % (n, k) for n, d in self.config_blocks.items() for k in (config.get(n) or {}) if k not in d]
+        if "enabled" in (config.get("user_time") or {}):
+            found.append("user_time.enabled (removed: set daily_minutes/weekly_minutes to null for no limit)")
+        return found
 
     def add_command(self, command):
         self.commands.append(command)

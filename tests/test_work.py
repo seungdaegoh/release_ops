@@ -136,5 +136,52 @@ class WorkTest(TempRoot):
         self.assertNotEqual(self.start("chat", now="2026-11-29T12:00:00" + TZ), wid)
 
 
+class ExecTest(WorkTest):
+    # inherits only the fixtures; the parent's tests are not repeated
+    load_tests = None
+
+    def exec_cmd(self, command, now="2026-11-29T10:00:00" + TZ, **kw):
+        import argparse
+        import sys
+        ap = argparse.ArgumentParser()
+        sub = ap.add_subparsers(dest="work_cmd", required=True)
+        wr.add_arguments(sub)
+        argv, cmd = wr.split_exec(["exec", "job", "--title", "t", "--", *command])
+        args = ap.parse_args(argv)
+        args.command = cmd
+        end = at_("2026-11-29T11:30:00" + TZ)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = wr.run(self.ctx(now), self.reg, args, id_factory=lambda: "%04x" % next(self.seq), clock=lambda: end)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_exec_links_the_command_and_returns_its_exit_code(self):
+        import sys
+        self.settings["work"]["exec_env_aliases"] = ["OLD_WORK_ID"]
+        probe = self.root / "probe.txt"
+        code, out, _ = self.exec_cmd([sys.executable, "-c", "import os,sys;open(%r,'w').write(os.environ['RELEASE_OPS_WORK_ID']+' '+os.environ['OLD_WORK_ID']);sys.exit(0)" % str(probe)])
+        self.assertEqual(code, 0)
+        wid = probe.read_text().split()
+        self.assertEqual(wid[0], wid[1])
+        state = json.loads((self.ctx().state_dir / "work" / wid[0] / "state.json").read_text())
+        self.assertEqual((state["status"], state["outcome"]), ("completed", "completed"))
+        self.assertEqual(self.ledger()["actual"]["execution_hours"], 1.5)
+
+    def test_failed_command_finishes_failed_and_keeps_the_code(self):
+        import sys
+        code, _, _ = self.exec_cmd([sys.executable, "-c", "import sys;sys.exit(7)"])
+        self.assertEqual(code, 7)
+        states = [json.loads(p.read_text()) for p in (self.ctx().state_dir / "work").glob("*/state.json")]
+        self.assertEqual([s["outcome"] for s in states], ["failed"])
+
+    def test_exec_needs_a_command(self):
+        self.assertEqual(self.exec_cmd([])[0], wr.EXIT_BAD)
+
+
+def at_(text):
+    from datetime import datetime
+    return datetime.fromisoformat(text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,7 @@ class WatchedNote:
 class UserTimeTest(TempRoot):
     def setUp(self):
         super().setUp()
-        self.settings["user_time"] = {"enabled": True, "daily_minutes": 40, "weekly_minutes": 180, "warn_before_minutes": 10,
+        self.settings["user_time"] = {"daily_minutes": 40, "weekly_minutes": 180, "warn_before_minutes": 10,
                                       "attended": ["review"], "autonomous": ["batch"], "manual_only": ["chat"]}
         self.reg = self.registry()
 
@@ -42,10 +42,35 @@ class UserTimeTest(TempRoot):
         self.assertEqual(code, ut.EXIT_LIMIT)
         self.assertIn("reopens at 12-01 06:00", out)
 
-    def test_disabled_limits_record_but_never_block(self):
-        self.settings["user_time"]["enabled"] = False
+    def test_no_limits_record_but_never_block(self):
+        self.settings["user_time"].update(daily_minutes=None, weekly_minutes=None)
         self.run_cmd("add", "chat", minutes=500)
         self.assertEqual(self.run_cmd("start", "review", now="2026-11-30T10:00:00" + TZ)[0], 0)
+
+    def test_cooldown_blocks_then_grants_one_temporary_run(self):
+        self.settings["user_time"]["block_cooldown_minutes"] = 60
+        self.run_cmd("add", "chat", minutes=45)
+        code, out, _ = self.run_cmd("start", "review", now="2026-11-30T10:00:00" + TZ)
+        self.assertEqual(code, ut.EXIT_LIMIT)
+        self.assertIn("T = 11-30 10:00", out)
+        self.assertIn("after 11-30 11:00", out)
+        block = self.ctx().state_dir / "user-time" / "limit-block.json"
+        self.assertFalse(json.loads(block.read_text())["granted"])
+        code, out, _ = self.run_cmd("start", "review", now="2026-11-30T10:30:00" + TZ)      # inside the cooldown: same T
+        self.assertEqual(code, ut.EXIT_LIMIT)
+        self.assertIn("T = 11-30 10:00", out)
+        code, out, _ = self.run_cmd("start", "review", now="2026-11-30T11:00:00" + TZ)      # first start after it runs
+        self.assertEqual(code, 0)
+        self.assertIn("runs temporarily", out)
+        self.assertEqual(self.run_cmd("check", "review", now="2026-11-30T11:10:00" + TZ)[0], 0)   # a granted run is not stopped
+        self.run_cmd("stop", "review", now="2026-11-30T11:20:00" + TZ)
+        self.assertFalse(block.exists())
+        self.assertEqual(self.run_cmd("start", "review", now="2026-11-30T11:30:00" + TZ)[0], ut.EXIT_LIMIT)   # judged again
+
+    def test_without_cooldown_nothing_is_written(self):
+        self.run_cmd("add", "chat", minutes=45)
+        self.assertEqual(self.run_cmd("start", "review", now="2026-11-30T10:00:00" + TZ)[0], ut.EXIT_LIMIT)
+        self.assertFalse((self.ctx().state_dir / "user-time" / "limit-block.json").exists())
 
     def test_day_resets_at_the_reset_time(self):
         self.run_cmd("add", "chat", minutes=45)

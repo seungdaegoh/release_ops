@@ -79,6 +79,48 @@ class SolvingLedgerTest(TempRoot):
         self.assertIn("hello", (self.led.dir / "INDEX.md").read_text())
 
 
+class FakeArchive:
+    def __init__(self, held):
+        self.held = held
+
+    def has(self, path, sha):
+        return (path, sha) in self.held
+
+
+class ArchiveTest(TempRoot):
+    def test_missing_ref_passes_only_when_the_archive_has_the_same_content(self):
+        led = SolvingLedger(self.root / "ledger", self.root, clock=lambda: "2026-11-29T10:00:00+09:00")
+        (self.root / "ev.txt").write_text("a")
+        led.append("problem_opened", "director", "t", {"summary": "s"}, refs=[{"path": "ev.txt"}])
+        sha = led.events()[0]["refs"][0]["sha256"]
+        (self.root / "ev.txt").unlink()
+        self.assertEqual(len(led.verify()[0]), 1)                         # no archive: does not resolve
+        led.archive = FakeArchive({("ev.txt", "other")})
+        self.assertEqual(len(led.verify()[0]), 1)                         # archive holds other content
+        led.archive = FakeArchive({("ev.txt", sha)})
+        self.assertEqual(led.verify(), ([], []))
+        self.assertEqual(led.confirmed_from_archive, {("ev.txt", sha)})
+
+    def test_git_archive_finds_a_deleted_committed_file(self):
+        import shutil
+        import subprocess
+        from release_ops.extensions.solving_ledger import GitArchive
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        run = lambda *a: subprocess.run(["git", "-C", str(self.root), *a], capture_output=True, check=True)  # noqa: E731
+        run("init", "-q")
+        (self.root / "ev.txt").write_text("a")
+        run("add", "ev.txt")
+        run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+        import hashlib
+        sha = hashlib.sha256(b"a").hexdigest()
+        (self.root / "ev.txt").unlink()
+        arch = GitArchive(self.root)
+        self.assertTrue(arch.has("ev.txt", sha))
+        self.assertFalse(arch.has("ev.txt", "0" * 64))
+        self.assertFalse(GitArchive(self.root / "nowhere").has("ev.txt", sha))
+
+
 class CoreVocabularyTest(unittest.TestCase):
     def test_core_audit_ledger_does_not_know_the_solving_vocabulary(self):
         import release_ops.ledger.audit_ledger as core
