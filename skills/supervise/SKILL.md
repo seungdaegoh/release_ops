@@ -7,6 +7,25 @@ description: Plan, run, inspect, and recover work using the configured Ops Core 
 
 This is the only user-facing Ops Core skill. Understand the user's request and current plan/work state, then apply the matching procedure from `skills/internal/`. Do not ask the user to invoke internal skills or accounting commands.
 
-Before an AI call, apply the configured budget gate through the Core integration. Let registered lifecycle hooks and UsageSource collectors capture usage automatically; never ask the user to type token totals during ordinary work. Keep plan, work, and attempt history linked by stable IDs.
+Commands below are `release-ops --root <workspace> ...` (`python3 -m release_ops.cli` is the same program).
 
-For a completed run, update the extension's active work state, show the completed status first, then show the report. If the required cycle or collector is unavailable, report that limitation and continue only with the Core-only behavior the user requested.
+## Handling a request
+
+1. Find out what exists: `skill list` for skills of attached stacks, `cycle list` for declared stages, `plan show` for who owns the plan file.
+2. If an attached skill fits the request, read its `SKILL.md` completely **before** starting time recording, budget checks, or work. If more than one fits and the difference matters, ask the user.
+3. A stage the attached stack defines follows that stack's rules. Every other stage follows the Core procedure. An extension can deepen a stage; it cannot change limits, work records, or the need for user approval.
+4. Inside an attached skill, tool paths such as `ops/<tool>.py` are relative to that skill's `library_root`, not to the workspace, and `python3 -m <module>` commands need `PYTHONPATH=<library_root>`. When the two folders differ, pass the workspace paths (`--todo`, `--workspace`, `--root`) explicitly. If a module belongs to a library that is not attached, say so instead of running it.
+
+## Plan file
+
+`plan show` names the owner. When Core owns it, change the plan with `plan upsert`; the file is a generated view. When a stack owns it, Core only reads it: change it only by that stack's rules.
+
+## Records and limits
+
+Open one work record per unit of work (`work start`, then `work finish --outcome ...`) and keep plan, work, and attempt history linked by stable IDs. For a declared stage, record time with `time start|stop <step>` (attended) or `time call|seal <step>` (autonomous). A stack's own records are separate from these; keep both.
+
+Before an AI call, apply the configured budget gate through the Core integration (`ledger gate`). If it refuses, do not make the call. Let registered lifecycle hooks and UsageSource collectors capture usage automatically; never ask the user to type token totals during ordinary work.
+
+## Finishing
+
+For a completed run, update the extension's active work state, show the completed status first, then show the report. Report any `warning:` line the commands print. If the required cycle or collector is unavailable, report that limitation and continue only with the Core-only behavior the user requested.

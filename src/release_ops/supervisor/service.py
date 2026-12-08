@@ -1,6 +1,7 @@
 """Internal Core lifecycle calls used by the agent-facing supervise procedure."""
 from release_ops.ledger import gate, usage, user_time
 from release_ops.plan import PlanStore, sync_view
+from release_ops.plan.owner import PlanConflict, plan_owner
 from release_ops.supervisor.workflow import step_kind
 
 
@@ -40,6 +41,9 @@ def gate_ai_call(ctx, registry, module, calls=1):
 
 def save_plan_item(ctx, item):
     """Persist a plan revision and refresh its generated read-only view."""
+    owner = plan_owner(ctx.config)
+    if owner:
+        raise PlanConflict("the plan file belongs to %r; update it by that stack's rules" % owner)
     store = PlanStore(ctx)
     saved = store.upsert(item, ctx.now)
     view = sync_view(ctx, store.list())

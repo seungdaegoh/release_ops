@@ -30,6 +30,8 @@ def list_attached_skills(registry):
     """Return attached skill metadata for supervisor selection; never creates pointers."""
     found = []
     seen = set()
+    renamed = {str(Path(item["path"]).resolve()): item["name"] for stack in registry.stacks
+               for item in stack.get("skills", []) if item.get("declared_name")}
     for raw_root in registry.skill_dirs:
         root = Path(raw_root)
         if not root.is_dir():
@@ -53,6 +55,7 @@ def list_attached_skills(registry):
                         name = line.split(":", 1)[1].strip().strip("\"'") or name
                     elif line.startswith("description:"):
                         description = line.split(":", 1)[1].strip().strip("\"'")
+            name = renamed.get(str(path.resolve()), name)
             key = (name, str(path.resolve()))
             if key in seen:
                 continue

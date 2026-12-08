@@ -7,6 +7,7 @@ from pathlib import Path
 
 from release_ops.core.lock import replace_atomic
 from release_ops.core.paths import DEFAULT_STATE_DIR_NAME, ENV, _owned_release_ops
+from release_ops.plan.owner import plan_owner
 from release_ops.plan.store import PlanStore
 from release_ops.plan.view import _MARKER, sync_view
 from release_ops.supervisor.workspace import initialize_workspace
@@ -105,7 +106,8 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
         effective_view = effective_view.resolve()
     if effective_view is None:
         effective_view = root / "todo.md"
-    if effective_view.exists():
+    owner = plan_owner(ctx.config)
+    if not owner and effective_view.exists():
         existing_view = effective_view.read_text(encoding="utf-8", errors="replace")
         if _MARKER not in existing_view:
             raise SetupConflict(
@@ -147,6 +149,7 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
         "todo_path": str(effective_view),
         "todo_created": view_result["written"],
         "todo_conflict": view_result["conflict"],
+        "plan_owner": owner,
         "skills": skills,
     }
 

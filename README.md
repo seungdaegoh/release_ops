@@ -52,14 +52,31 @@ Layers, later wins, merged key by key (lists are replaced, `null` = unset):
 
 State lives in `$RELEASE_OPS_STATE_DIR`, the `state_dir` setting, or `<root>/ops/`.
 
+## Attaching a library
+
+```sh
+release-ops --root . stack inspect ./my_library          # read-only review summary
+release-ops --root . stack attach ./my_library \
+    --approve-code <code_sha256> --approve-plan          # only what you reviewed and agree to
+release-ops --root . skill list
+release-ops --root . stack detach <name>                 # restores the plan entry it changed
+```
+
+A library may carry a `stack.json` that names its skill, knowledge, policy and code folders, an optional extension
+module, and the plan file it wants to own. Its code runs only while it matches the digest you approved; `stack sync`
+and `stack approve` handle later changes. Core writes only the `plan` entry of `ops.json`, and only with
+`--approve-plan`. While a library owns the plan file, Core reads it and never writes it.
+
 ## Plug-ins
 
 List importable modules in `"extensions"`. A module exposes `register(registry)` and may declare `API_VERSION`.
+Modules listed there are loaded without the code review that `stack attach` does.
 
 ## Tests
 
 ```sh
-PYTHONPATH=src python -m unittest discover -s tests -t .
+pip install -e '.[test]'
+python -m pytest -q
 ```
 
 License: Apache-2.0.

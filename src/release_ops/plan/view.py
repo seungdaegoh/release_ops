@@ -3,10 +3,13 @@ import hashlib
 import json
 import os
 import tempfile
+from pathlib import Path
 
 from release_ops.core.lock import lock_exclusive, replace_atomic, unlock
+from release_ops.plan.owner import plan_owner
 
 _MARKER = "<!-- release-ops: generated plan view; edit through supervise -->"
+DEFAULT_VIEW = "todo.md"
 
 
 def render_todo(items):
@@ -30,8 +33,12 @@ def render_todo(items):
 
 def sync_view(ctx, items, path=None):
     """Write an owned read-only plan view; preserve unowned files and back up manual edits."""
-    configured = (ctx.config.get("plan") or {}).get("view")
-    path = path or (Path(configured).expanduser() if configured else ctx.root / "todo.md")
+    plan = ctx.config.get("plan") or {}
+    owner = plan_owner(ctx.config)
+    if owner or ("view" in plan and plan["view"] is None):
+        return {"path": None, "written": False, "conflict": False, "backup": None, "owner": owner}
+    configured = plan.get("view")
+    path = path or (Path(configured).expanduser() if configured else ctx.root / DEFAULT_VIEW)
     if not path.is_absolute():
         path = ctx.root / path
     path = path.resolve()

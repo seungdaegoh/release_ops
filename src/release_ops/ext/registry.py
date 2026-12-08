@@ -1,6 +1,10 @@
 """Where plug-ins attach. Core only reads from it; it never imports a plug-in."""
 
 
+CORE_SETTING_KEYS = ("limits", "daily_limits", "timezone", "reset", "user_time", "mode", "state_dir", "extensions",
+                     "policy_version", "plan")
+
+
 class Registry:
     def __init__(self):
         self.usage_sources = []
@@ -70,6 +74,8 @@ class Registry:
     def add_config_block(self, name, defaults):
         """Declare a settings block owned by a plug-in. `block(config, name)` returns defaults overridden by the known keys only;
         `release-ops doctor` warns about any other key in that block (a typo must not pass silently)."""
+        if name in CORE_SETTING_KEYS:
+            raise ValueError("%r is a Core setting and cannot be declared by a plug-in" % name)
         if name in self.config_blocks:
             raise ValueError("settings block %r is already declared" % name)
         self.config_blocks[name] = dict(defaults)

@@ -1,15 +1,23 @@
 """Read-only discovery and local attachment of skill/document stacks."""
 import hashlib
+import importlib
 import json
 import os
 import re
+import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
+from release_ops import __version__
 from release_ops.core.lock import lock_exclusive, replace_atomic, unlock
+from release_ops.ext.api import API_VERSION
+from release_ops.ext.registry import CORE_SETTING_KEYS
+from release_ops.plan import owner as plan_owner_mod
 
 _SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", "reports"}
 _MAX_DEPTH = 8
+DECLARATION = "stack.json"
 
 
 def _name(value):
@@ -47,6 +55,124 @@ def _digest(files, predicate):
     return digest.hexdigest() if found else None
 
 
+def _sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _version_key(text):
+    match = re.match(r"^(\d+(?:\.\d+)*)(?:\.dev(\d+))?$", text.strip())
+    if not match:
+        raise ValueError("unsupported version: %r" % text)
+    numbers = [int(part) for part in match.group(1).split(".")]
+    numbers += [0] * (3 - len(numbers))
+    dev = match.group(2)
+    return (tuple(numbers), 0 if dev is not None else 1, int(dev or 0))
+
+
+def _inside(source, relative):
+    """A declared path, which must exist below the stack folder."""
+    if not isinstance(relative, str) or not relative:
+        raise ValueError("declared paths must be non-empty strings")
+    path = (source / relative).resolve()
+    if path != source and not path.is_relative_to(source):
+        raise ValueError("declared path leaves the stack folder: %s" % relative)
+    if not path.exists():
+        raise ValueError("declared path not found: %s" % relative)
+    return path
+
+
+def read_declaration(source):
+    """The stack's own `stack.json`, validated; None when it has none."""
+    path = Path(source) / DECLARATION
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError("%s is not valid JSON: %s" % (path, exc))
+    if not isinstance(data, dict) or data.get("api_version") != API_VERSION:
+        raise ValueError("%s needs api_version %s" % (path, API_VERSION))
+    if not data.get("sources"):
+        raise ValueError("%s needs at least one entry in sources" % path)
+    taken = set(data.get("config_blocks") or {}) & set(CORE_SETTING_KEYS)
+    if taken:
+        raise ValueError("a stack cannot define Core settings: %s" % ", ".join(sorted(taken)))
+    for requirement in data.get("requires") or []:
+        match = re.match(r"^release_ops\s*>=\s*(\S+)$", requirement)
+        if not match:
+            raise ValueError("unsupported requirement: %r" % requirement)
+        if _version_key(__version__) < _version_key(match.group(1)):
+            raise ValueError("stack requires %s; this is %s" % (requirement, __version__))
+    plan_source = data.get("plan_source")
+    if plan_source is not None:
+        chosen = Path(plan_source)
+        if chosen.is_absolute() or ".." in chosen.parts or not chosen.name:
+            raise ValueError("plan_source must be a path below the workspace root")
+    return data
+
+
+def _skill_name(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if text.startswith("---\n"):
+        for line in text.split("---\n", 2)[1].splitlines():
+            if line.startswith("name:"):
+                return line.split(":", 1)[1].strip().strip("\"'") or path.parent.name
+    return path.parent.name
+
+
+def _declared(source, data):
+    """Skills, knowledge and policies named by the declaration, and nothing else."""
+    skills, knowledge, policies = {}, set(), set()
+    for entry in data["sources"]:
+        base = _inside(source, entry.get("path", "."))
+        for item in entry.get("skills") or []:
+            folder = _inside(base, item)
+            found = [folder / "SKILL.md"] if (folder / "SKILL.md").is_file() else sorted(folder.glob("*/SKILL.md"))
+            for path in found:
+                if not path.is_symlink():
+                    skills[str(path)] = {"name": _skill_name(path), "path": str(path), "sha256": _sha(path)}
+        for item in entry.get("knowledge") or []:
+            folder = _inside(base, item)
+            knowledge.update(str(path) for path, _ in _files(folder) if path.suffix.lower() in (".md", ".rst", ".txt"))
+        for item in entry.get("policy") or []:
+            policies.add(str(_inside(base, item)))
+    return list(skills.values()), sorted(knowledge), sorted(policies)
+
+
+def _code_files(source, data):
+    """(path, relative) of every Python file whose content must be reviewed before stack code runs."""
+    module = (data or {}).get("module")
+    roots = (data or {}).get("code")
+    if module:
+        if not module.get("name") or not module.get("path"):
+            raise ValueError("module needs a name and a path")
+        module_path = _inside(source, module["path"])
+    if not roots:
+        return [(path, rel) for path, rel in _files(source) if path.suffix.lower() == ".py"]
+    folders = [_inside(source, item) for item in roots]
+    if module and not any(module_path == folder or module_path.is_relative_to(folder) for folder in folders):
+        raise ValueError("module.path must be inside the declared code folders")
+    found = {}
+    for folder in folders:
+        for path, _ in _files(folder):
+            if path.suffix.lower() == ".py":
+                found[path.relative_to(source).as_posix()] = path
+    return [(found[rel], rel) for rel in sorted(found)]
+
+
+def _scanned(source):
+    """Without a declaration: look at the whole folder."""
+    skills, knowledge, policies = [], [], []
+    for path, relative in _files(source):
+        if path.name == "SKILL.md":
+            skills.append({"name": path.parent.name, "path": str(path), "sha256": _sha(path)})
+        if path.name in ("AGENTS.md", "CLAUDE.md"):
+            policies.append(str(path))
+        if path.suffix.lower() in (".md", ".rst", ".txt") and any(part.lower() in ("docs", "wiki", "knowledge") for part in Path(relative).parts[:-1]):
+            knowledge.append(str(path))
+    return skills, sorted(knowledge), sorted(policies)
+
+
 def inspect_stack(ctx, source, name=None):
     """Inspect a stack without writing to it; return a deterministic review summary."""
     root = Path(ctx.root).resolve()
@@ -56,37 +182,27 @@ def inspect_stack(ctx, source, name=None):
     source = source.resolve()
     if not source.is_dir():
         raise FileNotFoundError("stack directory not found: %s" % source)
-    files = list(_files(source))
-    skills, knowledge, policies, code = [], [], [], []
-    for path, relative in files:
-        if path.name == "SKILL.md":
-            skill_name = path.parent.name
-            skills.append({"name": skill_name, "path": str(path), "sha256": _sha(path)})
-        if path.name in ("AGENTS.md", "CLAUDE.md"):
-            policies.append(str(path))
-        if path.suffix.lower() == ".py":
-            code.append((path, relative))
-        if path.suffix.lower() in (".md", ".rst", ".txt") and any(part.lower() in ("docs", "wiki", "knowledge") for part in Path(relative).parts[:-1]):
-            knowledge.append(str(path))
+    data = read_declaration(source)
+    skills, knowledge, policies = _declared(source, data) if data else _scanned(source)
     skills.sort(key=lambda row: (row["name"].lower(), row["path"]))
-    knowledge.sort()
-    policies.sort()
-    code.sort(key=lambda row: row[1])
+    code = _code_files(source, data)
+    digest_input = list(code)
+    if data and code:  # a changed declaration (module name, code folders) needs a new review too
+        digest_input.append((source / DECLARATION, DECLARATION))
     return {
-        "name": _name(name or source.name),
+        "name": _name(name or (data or {}).get("name") or source.name),
         "source": str(source),
         "outside_root": not source.is_relative_to(root),
+        "declared": data is not None,
+        "module": (data or {}).get("module"),
+        "plan_source": (data or {}).get("plan_source"),
         "skills": skills,
         "knowledge": knowledge,
         "policies": policies,
-        "code_sha256": _digest(files, lambda path, rel: path.suffix.lower() == ".py"),
+        "code_sha256": _digest(digest_input, lambda path, rel: True) if code else None,
         "code_files": len(code),
-        "api_version": 1,
+        "api_version": API_VERSION,
     }
-
-
-def _sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 class StackStore:
@@ -96,6 +212,27 @@ class StackStore:
         self.ctx = ctx
         self.path = ctx.state_dir / "attached.json"
         self.lock_path = self.path.with_suffix(".lock")
+
+    # Paths below the workspace root are stored relative to it, so the workspace can be moved or cloned.
+    def _convert(self, data, convert):
+        data = json.loads(json.dumps(data))
+        for stack in data.get("stacks", []):
+            if "source" in stack:  # entries from the earlier development layout may be partial
+                stack["source"] = convert(stack["source"])
+            for skill in stack.get("skills", []):
+                skill["path"] = convert(skill["path"])
+            for key in ("knowledge", "policies"):
+                if key in stack:
+                    stack[key] = [convert(item) for item in stack[key]]
+        return data
+
+    def _stored(self, value):
+        path, root = Path(value), Path(self.ctx.root).resolve()
+        return path.relative_to(root).as_posix() if path.is_absolute() and path.is_relative_to(root) else str(value)
+
+    def _resolved(self, value):
+        path = Path(value)
+        return str(path if path.is_absolute() else (Path(self.ctx.root).resolve() / path))
 
     def read(self):
         try:
@@ -120,31 +257,77 @@ class StackStore:
             if old and old.get("owner") == "release-ops" and old.get("schema_version") == 1:
                 names = {item.get("name") for item in data["stacks"]}
                 data["stacks"].extend(item for item in old.get("stacks", []) if item.get("name") not in names)
-        return data
+        return self._convert(data, self._resolved)
 
     def list(self):
-        return list(self.read()["stacks"])
+        stacks = self.read()["stacks"]
+        for stack in stacks:
+            stack.setdefault("skills", [])
+            if not stack.get("source") or not Path(stack["source"]).is_dir():
+                stack["status"] = "missing"
+            else:
+                stack["status"] = "ok"
+        return stacks
 
-    def attach(self, source, name=None, approve_code=False, registry=None):
-        summary = inspect_stack(self.ctx, source, name)
-        has_code = bool(summary["code_files"])
-        if has_code and not approve_code:
-            summary["code_enabled"] = False
-            summary["approved_code_sha256"] = None
-        else:
-            summary["code_enabled"] = has_code
-            summary["approved_code_sha256"] = summary["code_sha256"] if has_code else None
+    def get(self, name):
+        stack = next((item for item in self.list() if item["name"] == name), None)
+        if stack is None:
+            raise KeyError("unknown stack: %s" % name)
+        return stack
+
+    @contextmanager
+    def _locked(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock_path.open("a+") as lock:
             lock_exclusive(lock)
             try:
-                data = self.read()
-                if any(item["name"] == summary["name"] for item in data["stacks"]):
-                    raise ValueError("stack %r is already attached" % summary["name"])
-                data["stacks"].append(summary)
-                self._write(data)
+                yield self.read()
             finally:
                 unlock(lock)
+
+    @staticmethod
+    def _name_skills(stacks):
+        """The first stack keeps a skill name; a later stack's same name is prefixed with its stack name."""
+        taken = set()
+        for stack in stacks:
+            mine = set()
+            for skill in stack.get("skills", []):
+                declared = skill.get("declared_name", skill["name"])
+                if declared in taken:
+                    skill["declared_name"], skill["name"] = declared, "%s-%s" % (stack["name"], declared)
+                else:
+                    skill["name"] = declared
+                    skill.pop("declared_name", None)
+                mine.add(declared)
+            if stack.get("declared"):
+                taken |= mine
+
+    def attach(self, source, name=None, approve_code=False, registry=None, approve_plan=False):
+        summary = inspect_stack(self.ctx, source, name)
+        has_code = bool(summary["code_files"])
+        summary["code_enabled"] = bool(has_code and approve_code)
+        summary["approved_code_sha256"] = summary["code_sha256"] if summary["code_enabled"] else None
+        claim = None
+        if approve_plan:
+            if not summary["plan_source"]:
+                raise plan_owner_mod.PlanConflict("stack %r declares no plan file" % summary["name"])
+            claim = plan_owner_mod.claim_value(self.ctx, summary["name"], summary["plan_source"])
+            if not plan_owner_mod.settings_path(self.ctx.root).is_file():
+                raise plan_owner_mod.PlanConflict("settings file not found; run setup first")
+            summary["plan_previous"], summary["plan_written"] = claim
+        with self._locked() as data:
+            if any(item["name"] == summary["name"] for item in data["stacks"]):
+                raise ValueError("stack %r is already attached" % summary["name"])
+            data["stacks"].append(summary)
+            self._name_skills(data["stacks"])
+            self._write(data)
+            if claim:
+                try:
+                    plan_owner_mod.write_plan(self.ctx.root, claim[1])
+                except Exception:
+                    data["stacks"].pop()
+                    self._write(data)
+                    raise
         if registry is not None:
             self.register(summary, registry)
         return summary
@@ -156,67 +339,132 @@ class StackStore:
             registry.add_skill_dir(Path(skill["path"]).parent)
         registry.add_knowledge(stack["source"])
 
-    def detach(self, name):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock_path.open("a+") as lock:
-            lock_exclusive(lock)
+    def code_block_reason(self, stack):
+        """Why the stack's code must not run now, or None."""
+        if not stack.get("code_enabled"):
+            return "code is not approved"
+        try:
+            current = inspect_stack(self.ctx, stack["source"], stack["name"])["code_sha256"]
+        except (OSError, ValueError) as exc:
+            return str(exc)
+        if current != stack.get("approved_code_sha256"):
+            return "code changed since it was approved"
+        return None
+
+    def restore(self, registry):
+        """Put attached stacks back into the registry of a new process. Reads only; code runs only if still approved."""
+        for stack in self.list():
+            name = stack["name"]
+            if stack["status"] == "missing":
+                registry.warnings.append("stack %s: source folder is missing: %s" % (name, stack.get("source")))
+                continue
+            module = stack.get("module")
+            label = module["name"] if module else name
             try:
-                data = self.read()
-                kept = [item for item in data["stacks"] if item["name"] != name]
-                if len(kept) == len(data["stacks"]):
-                    raise KeyError("unknown stack: %s" % name)
-                data["stacks"] = kept
-                self._write(data)
-            finally:
-                unlock(lock)
+                self.register(stack, registry)
+                if not module:
+                    continue
+                if any(item[0] == label for item in registry.loaded):
+                    registry.warnings.append("stack %s: %s is also loaded by the settings, without the code review" % (name, label))
+                    continue
+                reason = self.code_block_reason(stack)
+                if reason:
+                    registry.loaded.append((label, "disabled", reason))
+                    registry.warnings.append("stack %s: %s" % (name, reason))
+                    continue
+                self._load(stack, module, registry)
+            except Exception as exc:  # noqa: BLE001  a broken stack must not stop Core
+                registry.loaded.append((label, "failed", "%s: %s" % (type(exc).__name__, exc)))
+                registry.warnings.append("stack %s not loaded: %s: %s" % (name, type(exc).__name__, exc))
+            else:
+                registry.loaded.append((label, "ok", "stack %s" % name))
+
+    @staticmethod
+    def _load(stack, module, registry):
+        folder = (Path(stack["source"]) / module["path"]).resolve()
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
+        imported = importlib.import_module(module["name"])
+        origin = getattr(imported, "__file__", None)
+        if not origin or not Path(origin).resolve().is_relative_to(folder):
+            raise RuntimeError("module %s was found outside the reviewed folder: %s" % (module["name"], origin))
+        if getattr(imported, "API_VERSION", API_VERSION) != API_VERSION:
+            raise RuntimeError("unsupported extension API version")
+        imported.register(registry)
+
+    def detach(self, name, keep_plan=False):
+        with self._locked() as data:
+            stack = next((item for item in data["stacks"] if item["name"] == name), None)
+            if stack is None:
+                raise KeyError("unknown stack: %s" % name)
+            written = stack.get("plan_written")
+            if written is not None:
+                if plan_owner_mod.read_plan(self.ctx.root) == written:
+                    plan_owner_mod.write_plan(self.ctx.root, stack.get("plan_previous"))
+                elif not keep_plan:
+                    raise plan_owner_mod.PlanConflict("the plan entry changed after attach; detach with --keep-plan to leave it as it is")
+            data["stacks"] = [item for item in data["stacks"] if item["name"] != name]
+            self._name_skills(data["stacks"])
+            self._write(data)
 
     def approve_code(self, name, reviewed_sha256):
         """Enable stack code only when the reviewed digest still matches the source tree."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock_path.open("a+") as lock:
-            lock_exclusive(lock)
-            try:
-                data = self.read()
-                stack = next((item for item in data["stacks"] if item["name"] == name), None)
-                if stack is None:
-                    raise KeyError("unknown stack: %s" % name)
-                summary = inspect_stack(self.ctx, stack["source"], name)
-                current = summary["code_sha256"]
-                if not current or current != reviewed_sha256:
-                    raise ValueError("reviewed code digest does not match the current stack")
-                stack["code_sha256"] = current
-                stack["approved_code_sha256"] = current
-                stack["code_enabled"] = True
-                self._write(data)
-                return dict(stack)
-            finally:
-                unlock(lock)
+        with self._locked() as data:
+            stack = next((item for item in data["stacks"] if item["name"] == name), None)
+            if stack is None:
+                raise KeyError("unknown stack: %s" % name)
+            summary = inspect_stack(self.ctx, stack["source"], name)
+            current = summary["code_sha256"]
+            if not current or current != reviewed_sha256:
+                raise ValueError("reviewed code digest does not match the current stack")
+            stack.update(code_sha256=current, approved_code_sha256=current, code_enabled=True,
+                         module=summary["module"], code_files=summary["code_files"])
+            self._write(data)
+            return dict(stack)
+
+    def approve_plan(self, name):
+        """Hand the plan file to this stack after the user approved its declaration."""
+        with self._locked() as data:
+            stack = next((item for item in data["stacks"] if item["name"] == name), None)
+            if stack is None:
+                raise KeyError("unknown stack: %s" % name)
+            if not stack.get("plan_source"):
+                raise plan_owner_mod.PlanConflict("stack %r declares no plan file" % name)
+            previous, value = plan_owner_mod.claim_value(self.ctx, name, stack["plan_source"])
+            before = stack.get("plan_previous") if stack.get("plan_written") is not None else previous
+            plan_owner_mod.write_plan(self.ctx.root, value)
+            stack["plan_previous"], stack["plan_written"] = before, value
+            self._write(data)
+            return dict(stack)
 
     def sync(self):
         """Refresh document hashes and disable code whose approved digest changed."""
         warnings = []
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock_path.open("a+") as lock:
-            lock_exclusive(lock)
-            try:
-                data = self.read()
-                for stack in data["stacks"]:
+        with self._locked() as data:
+            for stack in data["stacks"]:
+                try:
                     summary = inspect_stack(self.ctx, stack["source"], stack["name"])
-                    stack["skills"] = summary["skills"]
-                    stack["knowledge"] = summary["knowledge"]
-                    stack["policies"] = summary["policies"]
-                    stack["outside_root"] = summary["outside_root"]
-                    current = summary["code_sha256"]
-                    if current != stack.get("code_sha256"):
-                        stack["code_sha256"] = current
-                        stack["code_enabled"] = False
-                        warnings.append("stack %s code changed; code is disabled until reviewed again" % stack["name"])
-                self._write(data)
-            finally:
-                unlock(lock)
+                except (KeyError, OSError, ValueError) as exc:
+                    stack["code_enabled"] = False
+                    warnings.append("stack %s cannot be read; code is disabled: %s" % (stack["name"], exc))
+                    continue
+                for key in ("skills", "knowledge", "policies", "outside_root", "declared", "module", "plan_source", "code_files"):
+                    stack[key] = summary[key]
+                if summary["code_sha256"] != stack.get("code_sha256"):
+                    stack["code_sha256"] = summary["code_sha256"]
+                    stack["code_enabled"] = False
+                    warnings.append("stack %s code changed; code is disabled until reviewed again" % stack["name"])
+                written = stack.get("plan_written")
+                if written is not None and written.get("source") != summary["plan_source"]:
+                    warnings.append("stack %s now declares another plan file; approve it again" % stack["name"])
+            self._name_skills(data["stacks"])
+            self._write(data)
         return warnings
 
     def _write(self, data):
+        data = self._convert(data, self._stored)
+        for stack in data["stacks"]:
+            stack.pop("status", None)
         fd, temporary = tempfile.mkstemp(prefix=".attached-", suffix=".tmp", dir=str(self.path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:

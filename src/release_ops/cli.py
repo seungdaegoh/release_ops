@@ -8,11 +8,14 @@ from pathlib import Path
 from release_ops.core.config import ConfigError, load_config
 from release_ops.core.context import Context
 from release_ops.ext.loader import load_extensions
+from release_ops.ext.stacks import StackStore
 from release_ops.ledger import ai_time
 from release_ops.ledger import gate as gate_mod
 from release_ops.ledger import ledger as led
 from release_ops.ledger import usage as usage_mod
 from release_ops.ledger import user_time
+from release_ops.plan.owner import plan_owner
+from release_ops.supervisor import commands as supervise_commands
 from release_ops.supervisor.setup import SetupConflict, setup_workspace
 from release_ops.work import record as work
 
@@ -63,6 +66,7 @@ def build_parser(registry=None):
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
     top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
+    supervise_commands.add_arguments(top)
     if registry:
         for command in registry.commands:
             command.add_cli(top)
@@ -155,6 +159,12 @@ def _doctor(ctx, registry):
             print("warning:    release_ops.json is a legacy name; move workspace settings to ops.json")
         elif label == "./config.json":
             print("warning:    config.json is a legacy workspace override; move user settings to ops.json")
+    owner = plan_owner(ctx.config)
+    plan = ctx.config.get("plan") or {}
+    plan_file = ctx.root / ((plan.get("source") if owner else plan.get("view", "todo.md")) or "todo.md")
+    print("plan file:  %s   owner: %s%s" % (plan_file, owner or "core", "" if plan_file.is_file() else "   (not found)"))
+    for stack in StackStore(ctx).list():
+        print("stack:      %-24s %s  skills %d  %s" % (stack["name"], stack["status"], len(stack["skills"]), stack["source"]))
     for name, status, detail in registry.loaded:
         print("plug-in:    %-40s %s %s" % (name, status, detail))
     if not registry.loaded:
@@ -179,13 +189,29 @@ def main(argv=None, id_factory=None):
     try:
         config = load_config(known.root, config_path=known.config)
         registry = load_extensions(config)
+        now = datetime.fromisoformat(known.now) if known.now else None
+        ctx = Context.create(known.root, config=config, now=now)
+        before = len(registry.warnings)
+        try:
+            StackStore(ctx).restore(registry)
+        except (OSError, ValueError) as e:
+            registry.warnings.append("attached stacks not restored: %s" % e)
         args = build_parser(registry).parse_args(argv)
         args.command = command
-        now = datetime.fromisoformat(args.now) if args.now else None
-        ctx = Context.create(args.root, config=config, now=now)
     except ConfigError as e:
         print("release-ops: %s" % e, file=sys.stderr)
         return 2
+    code = _dispatch(ctx, registry, args, id_factory)
+    if args.group != "doctor":                          # doctor already lists every warning
+        # a stack that is off, or a failed hook, must not look like success (e.g. usage that was not collected)
+        for warning in registry.warnings[before:]:
+            print("warning: " + warning, file=sys.stderr)
+    return code
+
+
+def _dispatch(ctx, registry, args, id_factory):
+    if args.group in ("stack", "skill", "plan"):
+        return supervise_commands.run(ctx, registry, args)
     if args.group == "work":
         return work.run(ctx, registry, args, id_factory)
     if args.group == "setup":
@@ -197,7 +223,10 @@ def main(argv=None, id_factory=None):
         print("workspace:  %s" % result["root"])
         print("state dir:  %s" % result["state_dir"])
         print("ops.json:   %s" % ("created" if result["config_created"] else "kept existing file"))
-        print("plan view:  %s (%s)" % (result["todo_path"], "created/updated" if result["todo_created"] else "kept existing file"))
+        if result["plan_owner"]:
+            print("plan file:  owned by %s; left as it is" % result["plan_owner"])
+        else:
+            print("plan view:  %s (%s)" % (result["todo_path"], "created/updated" if result["todo_created"] else "kept existing file"))
         for pointer in result["skills"]["pointers"]:
             print("skill:      %s" % pointer)
         for conflict in result["skills"]["conflicts"]:
