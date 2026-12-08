@@ -13,6 +13,8 @@ class NoHardcodingTest(unittest.TestCase):
         """README, example settings and project files are public too."""
         hits = []
         for path in list(SRC.parent.glob("*.md")) + list(SRC.parent.glob("*.json")) + list(SRC.parent.glob("*.toml")):
+            if path.name == "attached.json":
+                continue  # the local stack registry of an attached checkout; Git ignores it
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 for pat in BANNED[:-1] + [r"\bgoh\b", r"peter"]:
                     if path.name == "README.md" and pat in (r"todo\.md", r"\bops/") and ("release-ops setup" in line or "./setup" in line):

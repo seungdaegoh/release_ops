@@ -21,7 +21,7 @@ A small, dependency-free core for tracking AI-assisted work: **work records**, a
 mkdir my_project
 cd my_project/
 git clone https://github.com/seungdaegoh/release_ops.git ops
-ls ops/                       # attached.json, skills/, and the state folders are already present
+ls ops/                       # skills/ and the state folders are already present
 ./ops/setup                 # from my_project/; creates workspace files here
 release-ops --root . doctor
 # Or use the checkout-relative form:
@@ -30,8 +30,10 @@ cd ops/
 release-ops --root .. doctor  # settings, state folder, and plug-ins for my_project/
 ```
 
-The clone already includes `attached.json` with an empty stack list, the
-`skills/` tree, and `plan/`, `autonomy/`, `work/`, `user-time/`, and `solving/`.
+The clone already includes the `skills/` tree and `plan/`, `autonomy/`, `work/`,
+`user-time/`, and `solving/`. `./setup` also creates `attached.json`, the list of
+attached libraries. It stays local: Git ignores it, so what you attach is not
+committed by accident.
 `./setup` uses the checkout as the Core state directory and its parent as the
 workspace root, regardless of the checkout's folder name. It creates
 `../ops.json`, `../todo.md`, and both agent pointers. Runtime records are
@@ -40,6 +42,17 @@ written beside the Core source; `.gitignore` excludes those generated records.
 `--state-dir` and `--view` when paths are already in use. The generated `ops.json` is a settings
 draft. Set a token limit there before asking `supervise` to start AI work; an
 unset token limit keeps the Core gate closed.
+
+Updating a checkout from before `attached.json` became local, with a library
+already attached (Git refuses to pull over the changed file):
+
+```sh
+cd ops/
+cp attached.json ../attached.backup.json
+git checkout -- attached.json
+git pull
+mv ../attached.backup.json attached.json
+```
 
 ## Settings
 

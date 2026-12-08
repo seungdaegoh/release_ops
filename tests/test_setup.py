@@ -1,6 +1,8 @@
 import json
+from pathlib import Path
 
 from release_ops.cli import main
+from release_ops.core.paths import state_dir
 
 
 def test_setup_creates_design_10_1_layout_and_is_idempotent(tmp_path, capsys):
@@ -115,3 +117,12 @@ def test_setup_uses_cloned_ops_checkout_as_state_and_parent_as_workspace(tmp_pat
     assert not (checkout / "ops").exists()
     assert (root / ".claude" / "skills" / "supervise" / "SKILL.md").is_file()
     assert (root / ".agents" / "skills" / "supervise" / "SKILL.md").is_file()
+
+
+def test_the_stack_registry_is_local_and_a_clone_without_it_still_owns_its_state(tmp_path):
+    core = Path(__file__).resolve().parents[1]
+    assert "/attached.json" in (core / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+    checkout = tmp_path / "project" / "ops"
+    (checkout / "work").mkdir(parents=True)          # as cloned: state folders, no registry yet
+    assert state_dir(checkout.parent, environ={}) == checkout.resolve()

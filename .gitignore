@@ -5,7 +5,9 @@ __pycache__/
 build/
 dist/
 
-# Initial Core state files are tracked. Runtime records remain local.
+# Initial Core state folders are tracked. Runtime records remain local.
+# The stack registry names the libraries attached on this machine; setup creates it.
+/attached.json
 /autonomy/*
 !/autonomy/.gitkeep
 /plan/*
