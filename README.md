@@ -21,8 +21,11 @@ A small, dependency-free core for tracking AI-assisted work: **work records**, a
 mkdir my_project
 cd my_project/
 git clone https://github.com/seungdaegoh/release_ops.git ops
+./ops/setup                 # from my_project/; creates workspace files here
+release-ops --root . doctor
+# Or use the checkout-relative form:
 cd ops/
-./setup                   # installs this checkout; workspace files are created in ../
+./setup                     # state stays here; workspace files go in ../
 release-ops --root .. doctor  # settings, state folder, and plug-ins for my_project/
 ```
 
