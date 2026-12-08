@@ -58,7 +58,7 @@ def test_setup_state_dir_option_preserves_existing_ops_folder(tmp_path, capsys):
 
     assert main(["--root", str(root), "setup", "--state-dir", "ops-state", "--tools", "none"]) == 0
     capsys.readouterr()
-    assert json.loads((root / "ops.json").read_text())["state_dir"] == str(alternate)
+    assert json.loads((root / "ops.json").read_text())["state_dir"] == "ops-state"
     assert json.loads((alternate / "attached.json").read_text())["owner"] == "release-ops"
     assert (root / "ops" / "keep.txt").read_text() == "user data\n"
 
@@ -75,3 +75,27 @@ def test_setup_view_option_is_persisted_and_preserves_existing_todo(tmp_path, ca
     assert config["plan"]["view"] == "plans/core.md"
     assert todo.read_text() == "# My existing todo\n"
     assert (root / "plans/core.md").is_file()
+
+
+def test_setup_uses_cloned_ops_checkout_as_state_and_parent_as_workspace(tmp_path, capsys):
+    root = tmp_path / "my_project"
+    checkout = root / "ops"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "src" / "release_ops").mkdir(parents=True)
+    (checkout / "src" / "release_ops" / "cli.py").write_text("# core\n")
+    (checkout / "pyproject.toml").write_text('[project]\nname = "release_ops"\n')
+    (checkout / "README.md").write_text("# Core source README\n")
+
+    assert main(["--root", str(root), "setup", "--state-dir", str(checkout)]) == 0
+    capsys.readouterr()
+
+    config = json.loads((root / "ops.json").read_text())
+    assert config["state_dir"] == "ops"
+    assert (root / "todo.md").is_file()
+    assert json.loads((checkout / "attached.json").read_text())["owner"] == "release-ops"
+    assert (checkout / "skills" / "supervise" / "SKILL.md").is_file()
+    assert (checkout / "skills" / "internal" / "plan" / "SKILL.md").is_file()
+    assert (checkout / "README.md").read_text() == "# Core source README\n"
+    assert not (checkout / "ops").exists()
+    assert (root / ".claude" / "skills" / "supervise" / "SKILL.md").is_file()
+    assert (root / ".agents" / "skills" / "supervise" / "SKILL.md").is_file()

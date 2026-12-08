@@ -27,7 +27,7 @@ def build_parser(registry=None):
     setup.add_argument("--state-dir", help="choose a different Core state directory if ops/ is already in use")
     setup.add_argument("--view", help="choose a different generated plan view path if todo.md already exists")
     setup.add_argument("--tools", choices=("auto", "claude", "agents", "none"), default="auto",
-                       help="agent skill pointer to install (default: detect existing tools; otherwise Claude Code)")
+                       help="agent skill pointer to install (default: Claude Code and Agents; none disables pointers)")
     w = top.add_parser("work", help="start / pause / finish a unit of work")
     work.add_arguments(w.add_subparsers(dest="work_cmd", required=True))
     lg = top.add_parser("ledger", help="usage ledger")

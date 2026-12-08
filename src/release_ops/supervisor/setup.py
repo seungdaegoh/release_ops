@@ -1,6 +1,7 @@
 """Create the release-ops workspace files described by DESIGN.md §10.1."""
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -47,7 +48,8 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
         chosen = ctx.state_dir.resolve() if ctx.state_dir.exists() and ctx.state_dir.resolve() != default else default
 
     default = root / DEFAULT_STATE_DIR_NAME
-    if chosen == default and default.exists() and not _owned_release_ops(default):
+    checkout_state = chosen == default and _is_core_checkout(default)
+    if chosen == default and default.exists() and not _owned_release_ops(default) and not checkout_state:
         raise SetupConflict(
             "ops/ already exists and is not marked as release-ops state; "
             "preserve it and rerun setup with --state-dir <another-directory>"
@@ -64,14 +66,17 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
             nonempty = next(chosen.iterdir(), None) is not None
         except NotADirectoryError:
             nonempty = True
-        if nonempty:
+        if nonempty and not checkout_state:
             raise SetupConflict("selected state directory exists and is not owned by release-ops: %s" % chosen)
 
     config = dict(_CONFIG_TEMPLATE)
     if config_exists:
         config = None
     elif state_dir:
-        config["state_dir"] = str(chosen)
+        try:
+            config["state_dir"] = chosen.relative_to(root).as_posix()
+        except ValueError:
+            config["state_dir"] = str(chosen)
 
     view_path = Path(view).expanduser() if view else None
     if view_path and not view_path.is_absolute():
@@ -137,11 +142,23 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
         "root": str(root),
         "state_dir": str(state_root),
         "config_created": config is not None,
-        "todo_path": str(effective_view or todo),
+        "todo_path": str(effective_view),
         "todo_created": view_result["written"],
         "todo_conflict": view_result["conflict"],
         "skills": skills,
     }
+
+
+def _is_core_checkout(path):
+    """Allow the explicit layout where the Core checkout itself is ``<root>/ops``."""
+    path = Path(path)
+    if not (path / ".git").exists() or not (path / "src" / "release_ops" / "cli.py").is_file():
+        return False
+    try:
+        manifest = (path / "pyproject.toml").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return bool(re.search(r'(?m)^name\s*=\s*["\']release_ops["\']\s*$', manifest))
 
 
 _STATE_README = """# Ops state

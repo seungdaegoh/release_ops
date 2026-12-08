@@ -27,10 +27,13 @@ def _owned_release_ops(path):
 
 def state_dir(root, setting=None, environ=None):
     environ = os.environ if environ is None else environ
-    chosen = setting or environ.get(ENV)
+    root = Path(root).resolve()
+    if setting:
+        chosen = Path(setting).expanduser()
+        return (root / chosen if not chosen.is_absolute() else chosen).resolve()
+    chosen = environ.get(ENV)
     if chosen:
         return Path(chosen).expanduser().resolve()
-    root = Path(root).resolve()
     default = root / DEFAULT_STATE_DIR_NAME
     legacy = root / LEGACY_STATE_DIR_NAME
     if legacy.exists() and _owned_release_ops(legacy):

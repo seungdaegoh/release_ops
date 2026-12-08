@@ -4,3 +4,15 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# Workspace state generated when this checkout is cloned into `<project>/ops/`.
+/attached.json
+/autonomy/
+/plan/
+/reports/
+/solving/
+/stacks/
+/skills/
+/user-time/
+/work/
+*.lock

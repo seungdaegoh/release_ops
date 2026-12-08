@@ -18,18 +18,24 @@ A small, dependency-free core for tracking AI-assisted work: **work records**, a
 ## Clone, set up, and try
 
 ```sh
-git clone https://github.com/seungdaegoh/release_ops.git my_project
-cd my_project
-./setup                   # installs this Core checkout, then creates the workspace files
-release-ops doctor       # settings, where each came from, state folder, plug-ins
+mkdir my_project
+cd my_project/
+git clone https://github.com/seungdaegoh/release_ops.git ops
+cd ops/
+./setup                   # installs this checkout; workspace files are created in ../
+release-ops --root .. doctor  # settings, state folder, and plug-ins for my_project/
 ```
 
-`./setup` is safe to repeat. It installs the checkout into the active Python
-environment, then keeps existing user files and refuses to claim an
-unowned `ops/` directory, and supports `--state-dir` and `--view` when those
-paths are already in use. The generated `ops.json` is a settings draft. Set a
-token limit there before asking `supervise` to start AI work; an unset token
-limit keeps the Core gate closed.
+When this repository is cloned as `my_project/ops`, `./setup` treats the
+parent as the workspace root and this checkout as the Core state directory.
+It creates `../ops.json`, `../todo.md`, and both agent pointers. Runtime state
+is written into this checkout beside the Core source; the repository's
+`.gitignore` excludes that generated state, and setup preserves tracked source
+files such as `README.md`. `./setup` is safe to repeat. For other layouts it
+keeps existing user files, refuses to claim an unowned `ops/` directory, and
+supports `--state-dir` and `--view`. The generated `ops.json` is a settings
+draft. Set a token limit there before asking `supervise` to start AI work; an
+unset token limit keeps the Core gate closed.
 
 ## Settings
 

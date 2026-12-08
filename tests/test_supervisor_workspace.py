@@ -33,6 +33,6 @@ def test_initialization_does_not_overwrite_an_unowned_supervise_skill(tmp_path):
 
     result = initialize_workspace(ctx)
 
-    assert result["pointers"] == []
+    assert result["pointers"] == [str(root / ".agents" / "skills" / "supervise" / "SKILL.md")]
     assert result["conflicts"] == [str(pointer)]
     assert pointer.read_text(encoding="utf-8") == "# User skill\n"

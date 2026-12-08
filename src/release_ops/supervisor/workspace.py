@@ -23,9 +23,7 @@ def initialize_workspace(ctx, tools="auto"):
         _write_if_changed(state_skills / relative, source.read_bytes())
 
     if tools == "auto":
-        selected = [name for name in ("claude", "agents") if (ctx.root / ("." + name)).is_dir()]
-        if not selected:
-            selected = ["claude"]
+        selected = ["claude", "agents"]
     else:
         selected = list(tools) if isinstance(tools, (list, tuple)) else [tools]
     invalid = set(selected) - {"claude", "agents"}
