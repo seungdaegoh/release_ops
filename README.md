@@ -21,6 +21,7 @@ A small, dependency-free core for tracking AI-assisted work: **work records**, a
 mkdir my_project
 cd my_project/
 git clone https://github.com/seungdaegoh/release_ops.git ops
+ls ops/                       # attached.json, skills/, and the state folders are already present
 ./ops/setup                 # from my_project/; creates workspace files here
 release-ops --root . doctor
 # Or use the checkout-relative form:
@@ -29,14 +30,14 @@ cd ops/
 release-ops --root .. doctor  # settings, state folder, and plug-ins for my_project/
 ```
 
-When this repository is cloned as `my_project/ops`, `./setup` treats the
-parent as the workspace root and this checkout as the Core state directory.
-It creates `../ops.json`, `../todo.md`, and both agent pointers. Runtime state
-is written into this checkout beside the Core source; the repository's
-`.gitignore` excludes that generated state, and setup preserves tracked source
-files such as `README.md`. `./setup` is safe to repeat. For other layouts it
-keeps existing user files, refuses to claim an unowned `ops/` directory, and
-supports `--state-dir` and `--view`. The generated `ops.json` is a settings
+The clone already includes `attached.json` with an empty stack list, the
+`skills/` tree, and `plan/`, `autonomy/`, `work/`, `user-time/`, and `solving/`.
+`./setup` uses the checkout as the Core state directory and its parent as the
+workspace root, regardless of the checkout's folder name. It creates
+`../ops.json`, `../todo.md`, and both agent pointers. Runtime records are
+written beside the Core source; `.gitignore` excludes those generated records.
+`./setup` is safe to repeat and preserves tracked source files. It supports
+`--state-dir` and `--view` when paths are already in use. The generated `ops.json` is a settings
 draft. Set a token limit there before asking `supervise` to start AI work; an
 unset token limit keeps the Core gate closed.
 

@@ -19,7 +19,7 @@ class NoHardcodingTest(unittest.TestCase):
                         continue  # the public setup command documents its generated workspace paths
                     if path.name == "README.md" and pat == r"\bops/" and "my_project/ops" in line:
                         continue  # the public layout documents Core checkout and state co-location
-                    if path.name == "README.md" and pat == r"\bops/" and "cd ops/" in line:
+                    if path.name == "README.md" and pat == r"\bops/" and ("cd ops/" in line or "ls ops/" in line or "./ops/setup" in line):
                         continue  # public clone instructions enter the Core checkout
                     if path.name == "README.md" and pat == r"\bops/" and "<root>/ops/" in line:
                         continue  # document the single configurable default state directory

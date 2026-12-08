@@ -5,14 +5,17 @@ __pycache__/
 build/
 dist/
 
-# Workspace state generated when this checkout is cloned into `<project>/ops/`.
-/attached.json
-/autonomy/
-/plan/
+# Initial Core state files are tracked. Runtime records remain local.
+/autonomy/*
+!/autonomy/.gitkeep
+/plan/*
+!/plan/.gitkeep
 /reports/
-/solving/
+/solving/*
+!/solving/.gitkeep
 /stacks/
-/skills/
-/user-time/
-/work/
+/user-time/*
+!/user-time/.gitkeep
+/work/*
+!/work/.gitkeep
 *.lock
