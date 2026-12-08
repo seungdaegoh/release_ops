@@ -118,6 +118,8 @@ def setup_workspace(root, ctx, tools="auto", state_dir=None, view=None, environ=
 
     state_root = chosen
     state_root.mkdir(parents=True, exist_ok=True)
+    for name in ("autonomy", "work", "user-time", "solving"):
+        (state_root / name).mkdir(exist_ok=True)
     marker = state_root / "attached.json"
     if not marker.exists():
         _create_json(marker, {"owner": "release-ops", "schema_version": 1, "stacks": []})

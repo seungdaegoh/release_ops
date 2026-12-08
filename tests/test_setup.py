@@ -92,10 +92,26 @@ def test_setup_uses_cloned_ops_checkout_as_state_and_parent_as_workspace(tmp_pat
     config = json.loads((root / "ops.json").read_text())
     assert config["state_dir"] == "ops"
     assert (root / "todo.md").is_file()
-    assert json.loads((checkout / "attached.json").read_text())["owner"] == "release-ops"
+    attached = json.loads((checkout / "attached.json").read_text())
+    assert attached["owner"] == "release-ops"
+    assert attached["stacks"] == []
     assert (checkout / "skills" / "supervise" / "SKILL.md").is_file()
-    assert (checkout / "skills" / "internal" / "plan" / "SKILL.md").is_file()
+    internal_names = {
+        "plan", "run", "status", "request-intake", "diagnose-run", "wrap-up-run",
+        "solve-problem", "retry-workflow", "review-plan", "improve-extension-skill", "attach-stack",
+    }
+    installed_internal = {
+        path.parent.name
+        for path in (checkout / "skills" / "internal").glob("*/SKILL.md")
+    }
+    assert installed_internal == internal_names
+    assert (checkout / "plan").is_dir()
+    assert (checkout / "autonomy").is_dir()
+    assert (checkout / "work").is_dir()
+    assert (checkout / "user-time").is_dir()
+    assert (checkout / "solving").is_dir()
     assert (checkout / "README.md").read_text() == "# Core source README\n"
+    assert (checkout / "pyproject.toml").read_text() == '[project]\nname = "release_ops"\n'
     assert not (checkout / "ops").exists()
     assert (root / ".claude" / "skills" / "supervise" / "SKILL.md").is_file()
     assert (root / ".agents" / "skills" / "supervise" / "SKILL.md").is_file()
