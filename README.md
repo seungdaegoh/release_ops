@@ -39,9 +39,11 @@ workspace root, regardless of the checkout's folder name. It creates
 `../ops.json`, `../todo.md`, and both agent pointers. Runtime records are
 written beside the Core source; `.gitignore` excludes those generated records.
 `./setup` is safe to repeat and preserves tracked source files. It supports
-`--state-dir` and `--view` when paths are already in use. The generated `ops.json` is a settings
-draft. Set a token limit there before asking `supervise` to start AI work; an
-unset token limit keeps the Core gate closed.
+`--state-dir` and `--view` when paths are already in use. Setup asks nothing: it
+prints the limits in force. By default a person's attended time is limited to
+1h 30m a day and 7h a week (`user_time`), and tokens to 100M a week. Daily
+tokens and AI hours have no limit.
+Change them in the generated `ops.json` if you need to.
 
 Updating a checkout from before `attached.json` became local, with a library
 already attached (Git refuses to pull over the changed file):

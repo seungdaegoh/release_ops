@@ -12,7 +12,8 @@ class ConfigTest(TempRoot):
     def test_defaults_without_any_file(self):
         c = self.load()
         self.assertEqual(c["timezone"], "UTC")
-        self.assertEqual(c.limits(), {"tokens": None, "execution_hours": None})
+        self.assertEqual(c.limits(), {"tokens": 100_000_000, "execution_hours": None})
+        self.assertEqual(c.limits("daily_limits"), {"tokens": None, "execution_hours": None})
         self.assertEqual(c.sources, [("defaults", None)])
 
     def test_tokens_in_millions_and_raw(self):
@@ -50,7 +51,7 @@ class ConfigTest(TempRoot):
 
     def test_only_the_current_directory_config_json_is_read(self):
         (self.root / "config.json").write_text(json.dumps({"limits": {"tokens": 1}}), encoding="utf-8")
-        self.assertIsNone(self.load().limits()["tokens"])
+        self.assertEqual(self.load().limits()["tokens"], 100_000_000)   # the default, not the 1 in <root>/config.json
 
     def test_broken_json_and_bad_numbers_stop(self):
         (self.cwd / "config.json").write_text("{oops", encoding="utf-8")

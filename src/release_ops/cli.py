@@ -2,6 +2,7 @@
 import argparse
 import json
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -209,6 +210,26 @@ def main(argv=None, id_factory=None):
     return code
 
 
+def _duration(minutes):
+    if minutes is None:
+        return "no limit"
+    hours, rest = divmod(minutes, 60)
+    parts = ["%gh" % hours] if hours else []
+    if rest or not hours:
+        parts.append("%gm" % rest)
+    return " ".join(parts)
+
+
+def _print_limits(ctx):
+    """The limits in force, for information only: setup never asks for them."""
+    person = user_time.deep_settings(ctx)
+    day, week = ctx.config.limits("daily_limits"), ctx.config.limits()
+    print("user time:  daily %s, weekly %s" % (_duration(person["daily_minutes"]), _duration(person["weekly_minutes"])))
+    for label, key, show in (("tokens:", "tokens", "{:,}".format), ("AI hours:", "execution_hours", "{:g}h".format)):
+        values = ["no limit" if block[key] is None else show(block[key]) for block in (day, week)]
+        print("%-11s daily %s, weekly %s" % (label, values[0], values[1]))
+
+
 def _dispatch(ctx, registry, args, id_factory):
     if args.group in ("stack", "skill", "plan"):
         return supervise_commands.run(ctx, registry, args)
@@ -233,7 +254,8 @@ def _dispatch(ctx, registry, args, id_factory):
             print("warning:    kept existing skill: %s" % conflict, file=sys.stderr)
         if result["todo_conflict"]:
             print("warning:    kept existing todo.md; choose another view path to enable the generated plan", file=sys.stderr)
-        print("next: set a token limit in ops.json, then invoke supervise in your agent tool")
+        _print_limits(replace(ctx, config=load_config(args.root, config_path=args.config)))
+        print("next: invoke supervise in your agent tool")
         return 0
     if args.group == "ledger":
         return _ledger(ctx, registry, args)

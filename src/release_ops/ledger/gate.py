@@ -2,7 +2,8 @@
 
 Rules (weekly limits from `limits`, daily from `daily_limits`; `null` = unset):
 - mode must be "autonomous";
-- a token limit must be set and the expected tokens (2 x average of the samples x calls) must fit what is left;
+- when a token limit is set, the expected tokens (2 x average of the samples x calls) must fit what is left; with the limit
+  set to `null` tokens never block (the default is 100M a week and no daily limit);
 - AI hours used (B = overlaps counted once when the caller supplies it, else the ledger sum A) must be below the hour limit;
 - the same two checks against the daily limits when those are set.
 An unreadable or failing usage source never blocks (it only adds a warning): see usage.sync.
@@ -26,13 +27,14 @@ def decide(config, ledger, values, calls=1, hours_used=None, day_used=None):
     """`config`: needs mode, limits (raw tokens), optional daily_limits. `day_used`: (tokens, hours) of today, or None."""
     if calls < 1:
         raise ValueError("calls must be positive")
-    if not values:
-        return {"allowed": False, "reason": "no_samples"}
-    average = sum(values) / len(values)
-    expected = math.ceil(average * 2 * calls)
-    reserved = sum(r["tokens"] for r in ledger.get("reservations", []))
     limits = config["limits"]
     limit = limits.get("tokens")
+    daily = config.get("daily_limits") or {}
+    if not values and (limit is not None or daily.get("tokens") is not None):
+        return {"allowed": False, "reason": "no_samples"}
+    average = sum(values) / len(values) if values else 0
+    expected = math.ceil(average * 2 * calls)
+    reserved = sum(r["tokens"] for r in ledger.get("reservations", []))
     remaining = None if limit is None else limit - ledger["actual"]["tokens"] - reserved
     hours = limits.get("execution_hours")
     if hours_used is None:
@@ -40,13 +42,10 @@ def decide(config, ledger, values, calls=1, hours_used=None, day_used=None):
     blocked = []
     if config["mode"] != "autonomous":
         blocked.append("mode")
-    if remaining is None:
-        blocked.append("tokens_unset")
-    elif remaining < expected:
+    if remaining is not None and remaining < expected:
         blocked.append("tokens_week")
     if hours is not None and not hours_used < hours:
         blocked.append("hours_week")
-    daily = config.get("daily_limits") or {}
     if day_used is not None:
         if daily.get("tokens") is not None and day_used[0] + expected > daily["tokens"]:
             blocked.append("tokens_day")
@@ -56,7 +55,7 @@ def decide(config, ledger, values, calls=1, hours_used=None, day_used=None):
     return dict(allowed=allowed, reason="ok" if allowed else "paused_or_budget_insufficient", blocked_by=blocked,
                 samples=len(values), calls=calls, average_tokens=average, expected_tokens=expected,
                 used_tokens=ledger["actual"]["tokens"], reserved_tokens=reserved, remaining_tokens=remaining,
-                basis="historical_input_output_estimate")
+                basis="historical_input_output_estimate" if values else "no_call_history")
 
 
 def ledger_samples(ledger):

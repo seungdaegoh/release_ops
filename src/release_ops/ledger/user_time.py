@@ -3,8 +3,8 @@
 Steps are `attended` (a person is present: start / check / stop) or `autonomous` (the AI works alone: `call` only). Commands (see `run`): start / check / stop / call / ack / status / add / seal. Exit codes: 0 = go, 4 = near the limit (ask the
 person first, then `ack`), 3 = limit reached (save and leave), 1 = bad step, 2 = nothing to stop.
 
-- Limits are always on; there is no switch (D16). A limit that is `null` does not exist, so with no limits set time is only
-  recorded and shown. A legacy `enabled` key is ignored (`release-ops doctor` warns).
+- Limits are always on; there is no switch (D16). The defaults are 90 minutes a day and 420 a week. A limit set to `null`
+  does not exist, so with both `null` time is only recorded and shown. A legacy `enabled` key is ignored (`release-ops doctor` warns).
 - `block_cooldown_minutes` (default `null` = off, D17): a `start` refused for a reached limit records the block time T in
   <folder>/limit-block.json. Starts within the cooldown after T are refused again (exit 3, same T). The first start after it runs
   temporarily with a warning (the session is marked `granted`; `check` does not stop it); its `stop` (or a later stale close)
@@ -33,7 +33,7 @@ from release_ops.ledger import ledger as led
 
 EXIT_LIMIT = 3
 EXIT_NEAR = 4
-DEFAULTS = {"daily_minutes": None, "weekly_minutes": None, "call_minutes": 1, "warn_before_minutes": 10,
+DEFAULTS = {"daily_minutes": 90, "weekly_minutes": 420, "call_minutes": 1, "warn_before_minutes": 10,
             "attended": [], "autonomous": [], "manual_only": [], "external_change_minutes": 10,
             "folder": "user-time", "session_prefix": "user-", "id_prefix": "user",
             "external_label": "external-change", "block_cooldown_minutes": None}   # id fragment and mode of a charge for a watched-file change

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from release_ops.core.lock import replace_atomic
 from release_ops.core.paths import DEFAULT_STATE_DIR_NAME, ENV, _owned_release_ops
+from release_ops.ledger import user_time
 from release_ops.plan.owner import plan_owner
 from release_ops.plan.store import PlanStore
 from release_ops.plan.view import _MARKER, sync_view
@@ -15,9 +16,9 @@ from release_ops.supervisor.workspace import initialize_workspace
 
 _CONFIG_TEMPLATE = {
     "timezone": "UTC",
-    "limits": {"tokens_m": None, "execution_hours": None},
+    "limits": {"tokens_m": 100, "execution_hours": None},
     "daily_limits": {"tokens_m": None, "execution_hours": None},
-    "user_time": {"daily_minutes": None, "weekly_minutes": None},
+    "user_time": {key: user_time.DEFAULTS[key] for key in ("daily_minutes", "weekly_minutes")},
 }
 
 

@@ -22,6 +22,8 @@ Commands below are `release-ops --root <workspace> ...` (`python3 -m release_ops
 
 ## Records and limits
 
+Never ask the user to choose or set limits, during setup or before work. Show the limits in force and continue; an unset limit does not apply.
+
 Open one work record per unit of work (`work start`, then `work finish --outcome ...`) and keep plan, work, and attempt history linked by stable IDs. For a declared stage, record time with `time start|stop <step>` (attended) or `time call|seal <step>` (autonomous). A stack's own records are separate from these; keep both.
 
 Before an AI call, apply the configured budget gate through the Core integration (`ledger gate`). If it refuses, do not make the call. Let registered lifecycle hooks and UsageSource collectors capture usage automatically; never ask the user to type token totals during ordinary work.

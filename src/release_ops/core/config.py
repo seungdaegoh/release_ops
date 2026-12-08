@@ -25,7 +25,7 @@ DEFAULTS = {
     "timezone": "UTC",
     "policy_version": "default",
     "mode": "autonomous",
-    "limits": {"tokens": None, "execution_hours": None},
+    "limits": {"tokens": 100 * MILLION, "execution_hours": None},
     "daily_limits": {"tokens": None, "execution_hours": None},
     "reset": {"day": "Monday", "time": "00:00"},
     "fixed_zones": {},

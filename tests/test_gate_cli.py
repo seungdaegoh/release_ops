@@ -62,12 +62,12 @@ class GateCliTest(TempRoot):
         code, r, _ = self.run_gate(reg, "--module", "clarify")
         self.assertEqual((code, r["allowed"], r["reason"]), (1, False, "no_samples"))
 
-    def test_a_machine_without_any_call_history_estimates_zero_and_the_limits_still_apply(self):
+    def test_a_machine_without_any_call_history_estimates_zero_and_a_null_token_limit_never_blocks(self):
         code, r, _ = self.run_gate(self.registry(), "--module", "clarify")
         self.assertEqual((code, r["allowed"], r["expected_tokens"], r["basis"]), (0, True, 0, "no_call_history"))
         self.settings["limits"] = {"tokens_m": None, "execution_hours": None}
         code, r, _ = self.run_gate(self.registry(), "--module", "clarify")
-        self.assertEqual((code, r["blocked_by"]), (1, ["tokens_unset"]))
+        self.assertEqual((code, r["allowed"], r["remaining_tokens"]), (0, True, None))
 
     def test_a_failing_history_never_blocks_by_itself_it_warns_and_falls_back(self):
         reg = self.registry()

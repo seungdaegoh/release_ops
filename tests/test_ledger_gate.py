@@ -85,7 +85,11 @@ class GateTest(TempRoot):
         self.assertEqual(gate.decide(self.base, self.led(10, 60), [100])["blocked_by"], ["hours_week"])      # A fallback
         self.assertEqual(gate.decide(self.base, self.led(), [])["reason"], "no_samples")
         unset = {"mode": "autonomous", "limits": {"tokens": None, "execution_hours": None}}
-        self.assertEqual(gate.decide(unset, self.led(), [1])["blocked_by"], ["tokens_unset"])
+        self.assertTrue(gate.decide(unset, self.led(10**12), [10**9])["allowed"])      # a null token limit never blocks
+        self.assertTrue(gate.decide(unset, self.led(), [])["allowed"])                 # nothing to estimate against
+        day_only = dict(unset, daily_limits={"tokens": 300, "execution_hours": None})
+        self.assertEqual(gate.decide(day_only, self.led(), [])["reason"], "no_samples")
+        self.assertEqual(gate.decide(day_only, self.led(), [200], day_used=(0, 0))["blocked_by"], ["tokens_day"])
         self.assertEqual(gate.decide({"mode": "paused", "limits": self.base["limits"]}, self.led(), [1])["blocked_by"], ["mode"])
 
     def test_reservations_reduce_what_is_left(self):
