@@ -115,3 +115,26 @@ class BuiltinCycleTest(TempRoot):
         with contextlib.redirect_stdout(out):
             cli._cycle(reg, type("A", (), {"cycle_cmd": "list"})())
         self.assertEqual(out.getvalue().strip(), "core\ttalk(attended) -> work(autonomous)\tbuilt-in")
+
+
+class CheckupTest(TempRoot):
+    def run_cli(self, *args):
+        env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "PATH": "/usr/bin:/bin"}
+        return subprocess.run([sys.executable, "-m", "release_ops.cli", "--root", str(self.root), *args], cwd=self.cwd, env=env, capture_output=True, text=True)
+
+    def test_doctor_is_a_quiet_alias_with_the_same_output(self):
+        a, b = self.run_cli("checkup"), self.run_cli("doctor")
+        self.assertEqual(a.returncode, 0)
+        self.assertEqual(a.stdout, b.stdout)
+        self.assertEqual(b.stderr, "")
+
+    def test_checkup_always_shows_the_count_of_code_loaded_without_approval(self):
+        self.assertIn("code loaded without approval: 0", self.run_cli("checkup").stdout)
+        pkg = self.root / "plug"
+        pkg.mkdir()
+        (pkg / "free_ext.py").write_text("def register(r):\n    pass\n", encoding="utf-8")
+        self.settings["extensions"] = ["free_ext"]
+        self.write_settings()
+        env = {"PYTHONPATH": "%s:%s" % (Path(__file__).resolve().parents[1] / "src", pkg), "PATH": "/usr/bin:/bin"}
+        out = subprocess.run([sys.executable, "-m", "release_ops.cli", "--root", str(self.root), "checkup"], cwd=self.cwd, env=env, capture_output=True, text=True).stdout
+        self.assertIn("code loaded without approval: 1  (free_ext)", out)

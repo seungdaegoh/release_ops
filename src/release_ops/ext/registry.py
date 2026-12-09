@@ -80,7 +80,7 @@ class Registry:
 
     def add_config_block(self, name, defaults):
         """Declare a settings block owned by a plug-in. `block(config, name)` returns defaults overridden by the known keys only;
-        `release-ops doctor` warns about any other key in that block (a typo must not pass silently)."""
+        `release-ops checkup` warns about any other key in that block (a typo must not pass silently)."""
         if name in CORE_SETTING_KEYS:
             raise ValueError("%r is a Core setting and cannot be declared by a plug-in" % name)
         if name in self.config_blocks:

@@ -1,4 +1,4 @@
-"""release-ops command line: `work`, `ledger`, `ext`, `doctor`. Plug-in commands are added from the registry."""
+"""release-ops command line: `work`, `ledger`, `ext`, `checkup` (alias `doctor`). Plug-in commands are added from the registry."""
 import argparse
 import json
 import sys
@@ -66,7 +66,7 @@ def build_parser(registry=None):
     cs.add_parser("show").add_argument("id")
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
-    top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
+    top.add_parser("checkup", aliases=["doctor"], help="settings and where they came from, state folder, plug-ins, collection problems")
     talk_commands.add_arguments(top)
     if registry:
         for command in registry.commands:
@@ -150,7 +150,7 @@ def _cycle(registry, args):
     return 0
 
 
-def _doctor(ctx, registry):
+def _checkup(ctx, registry):
     print("root:       %s" % ctx.root)
     print("state dir:  %s" % ctx.state_dir)
     print("time zone:  %s   reset: %s" % (ctx.config["timezone"], ctx.config["reset"]))
@@ -171,6 +171,9 @@ def _doctor(ctx, registry):
         print("plug-in:    %-40s %s %s" % (name, status, detail))
     if not registry.loaded:
         print("plug-ins:   none (core only)")
+    # Code named in settings (`extensions`, `entry_points`) runs without an approval step. This is a fact to show, not a warning.
+    unapproved = [name for name, status, detail in registry.loaded if status == "ok" and not detail.startswith("stack ")]
+    print("code loaded without approval: %d%s" % (len(unapproved), "  (%s)" % ", ".join(unapproved) if unapproved else ""))
     for c in registry.cycles:
         print("cycle:      %s  %s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
     for warning in registry.warnings:
@@ -204,7 +207,7 @@ def main(argv=None, id_factory=None):
         print("release-ops: %s" % e, file=sys.stderr)
         return 2
     code = _dispatch(ctx, registry, args, id_factory)
-    if args.group != "doctor":                          # doctor already lists every warning
+    if args.group not in ("checkup", "doctor"):          # checkup already lists every warning
         # a stack that is off, or a failed hook, must not look like success (e.g. usage that was not collected)
         for warning in registry.warnings[before:]:
             print("warning: " + warning, file=sys.stderr)
@@ -279,8 +282,8 @@ def _dispatch(ctx, registry, args, id_factory):
         for name, status, detail in registry.loaded:
             print("%s\t%s\t%s" % (name, status, detail))
         return 0
-    if args.group == "doctor":
-        return _doctor(ctx, registry)
+    if args.group in ("checkup", "doctor"):             # `doctor` is the earlier name, kept as a quiet alias
+        return _checkup(ctx, registry)
     return getattr(args, "func", lambda *_: 2)(ctx, registry, args)
 
 

@@ -23,11 +23,11 @@ cd my_project/
 git clone https://github.com/seungdaegoh/release_ops.git ops
 ls ops/                       # skills/ and the state folders are already present
 ./ops/setup                 # from my_project/; creates workspace files here
-release-ops --root . doctor
+release-ops --root . checkup
 # Or use the checkout-relative form:
 cd ops/
 ./setup                     # state stays here; workspace files go in ../
-release-ops --root .. doctor  # settings, state folder, and plug-ins for my_project/
+release-ops --root .. checkup  # settings, state folder, and plug-ins for my_project/
 ```
 
 The clone already includes the `skills/` tree and `plan/`, `autonomy/`, `work/`,
