@@ -11,7 +11,7 @@ from release_ops.plan import PlanStore
 from release_ops.plan.owner import PlanConflict, plan_owner, read_plan
 from release_ops.supervisor import steps
 from release_ops.supervisor.service import save_plan_item
-from release_ops.supervisor.skills import list_attached_skills
+from release_ops.supervisor.skills import internal_skill_names, internal_skill_summary, list_attached_skills, read_internal_skill
 
 
 def add_arguments(top):
@@ -37,6 +37,8 @@ def add_arguments(top):
     skill = top.add_parser("skill", help="skills of the attached stacks").add_subparsers(dest="skill_cmd", required=True)
     skill.add_parser("list")
     skill.add_parser("show").add_argument("name")
+    p = skill.add_parser("internal", help="Core's own procedures: the list, or the text of one (never a tool skill)")
+    p.add_argument("name", nargs="?")
 
     step = top.add_parser("step", help="begin, end and check one step: time rule, work record and accounting in one call").add_subparsers(dest="step_cmd", required=True)
     p = step.add_parser("begin", help="apply the time rule of the step's kind and start (or reuse) its work; prints work_id")
@@ -117,7 +119,21 @@ def _stack(ctx, registry, args):
     return 0
 
 
+def _internal_skill(args):
+    if not args.name:
+        _print({"internal_skills": [{"name": name, "summary": internal_skill_summary(name)} for name in internal_skill_names()]})
+        return 0
+    try:
+        sys.stdout.write(read_internal_skill(args.name))
+    except (KeyError, ValueError) as exc:
+        print("release-ops: %s" % (exc.args[0] if isinstance(exc, KeyError) else exc), file=sys.stderr)
+        return 1
+    return 0
+
+
 def _skill(ctx, registry, args):
+    if args.skill_cmd == "internal":
+        return _internal_skill(args)
     skills = list_attached_skills(registry)
     libraries = {item["name"]: item["source"] for item in registry.stacks}
     for item in skills:

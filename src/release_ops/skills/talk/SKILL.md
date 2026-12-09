@@ -5,29 +5,50 @@ description: Talk through ideas with the user and carry the work forward: gather
 
 # Talk
 
-This is the only user-facing Ops Core skill. It is where ideas are gathered and where the work is carried through to the end; the name does not mean the skill only chats. The name `supervise` is reserved for a possible future skill and is not installed. Understand the user's request and current plan/work state, then apply the matching procedure from `skills/internal/`. Do not ask the user to invoke internal skills or accounting commands.
+This is the only user-facing Ops Core skill. It is where ideas are gathered and where the work is carried through to the end; the name does not mean the skill only chats. The name `supervise` is reserved for a possible future skill and is not installed. Never ask the user to invoke internal skills or accounting commands.
 
-Commands below are `release-ops --root <workspace> ...` (`python3 -m release_ops.cli` is the same program).
+Commands are `release-ops --root <workspace> ...` (`python3 -m release_ops.cli` is the same program). Core never reads the content of the work: you decide what to do, Core keeps the order and the accounting.
 
-## Handling a request
+## 1. Start and time
 
-1. Find out what exists: `skill list` for skills of attached stacks, `cycle list` for declared stages, `plan show` for who owns the plan file.
-2. If an attached skill fits the request, read its `SKILL.md` completely **before** starting time recording, budget checks, or work. If more than one fits and the difference matters, ask the user.
-3. A stage the attached stack defines follows that stack's rules. Every other stage follows the Core procedure. An extension can deepen a stage; it cannot change limits, work records, or the need for user approval.
-4. Inside an attached skill, tool paths such as `ops/<tool>.py` are relative to that skill's `library_root`, not to the workspace, and `python3 -m <module>` commands need `PYTHONPATH=<library_root>`. When the two folders differ, pass the workspace paths (`--todo`, `--workspace`, `--root`) explicitly. If a module belongs to a library that is not attached, say so instead of running it.
+Look first: `skill list` (attached skills), `cycle list` (declared steps; Core's own cycle `core` has `talk` attended and `work` autonomous), `plan show` (who owns the plan). If an attached skill fits the request, read its `SKILL.md` completely before starting anything. Tool paths inside it are relative to that skill's `library_root`.
 
-## Plan file
+One conversation is one `talk` session. Start it with `step begin talk` (it counts the person's time and opens a work record). Before each question to the user run `time check talk`. Exit 3: the limit is reached, save and stop. Exit 4: ask whether to continue; on yes run `time ack`. Close it in your last answer with `step end talk` and `step check` (nothing may stay open). A session left open is counted too low.
 
-`plan show` names the owner. When Core owns it, change the plan with `plan upsert`; the file is a generated view. When a stack owns it, Core only reads it: change it only by that stack's rules.
+## 2. Intent table
 
-## Records and limits
+Sort the request into one intent. The internal skills run in the order shown. `judgment` steps use the two-view review (section 3). Read a skill with `skill internal <name>`.
 
-Never ask the user to choose or set limits, during setup or before work. Show the limits in force and continue; an unset limit does not apply.
+| Intent | Internal skills, in order | Judgment |
+|---|---|---|
+| `plan` | `request-intake` → `plan` | yes |
+| `run` | `run` → `wrap-up-run` | no |
+| `status` | `status` | no |
+| `diagnose` | `diagnose-run` | yes |
+| `solve` | `diagnose-run` → `solve-problem` → `wrap-up-run` | yes |
+| `review-plan` | `review-plan` | yes |
+| `improve-extension` | `improve-extension-skill` | no |
+| `attach` | `attach-stack` | no |
+| `list-stacks` | `attach-stack` | no |
+| `sync` | `attach-stack` | no |
+| `detach` | `attach-stack` | no |
+| `retry` | `retry-workflow` → target: `run` (target `run` or `execution`), `review-plan` (`plan`), `solve-problem` (`problem`) | by target |
 
-Open one work record per unit of work (`work start`, then `work finish --outcome ...`) and keep plan, work, and attempt history linked by stable IDs. Core itself declares the cycle `core`: step `talk` (attended) and step `work` (autonomous), so time counts even when no extension is attached. One conversation is one `talk` session: start it when the conversation starts (`time start talk`), run `time check talk` before each question to the user, and stop it in the closing answer (`time stop talk`); a session left open is closed with 0 minutes at the next start, so it is counted too low. Autonomous work is `time call work`. For a stage an extension declares, use that stage's name the same way: `time start|stop <step>` (attended) or `time call|seal <step>` (autonomous). A stack's own records are separate from these; keep both.
+`retry` is reached three ways: the user asks; after a failed, blocked or stopped result you offer the targets and they pick; `status` shows a target with new evidence. Retry never starts by itself. If the target is unclear, ask.
 
-Before an AI call, apply the configured budget gate through the Core integration (`ledger gate`). If it refuses, do not make the call. Let registered lifecycle hooks and UsageSource collectors capture usage automatically; never ask the user to type token totals during ordinary work.
+## 3. Common rules
 
-## Finishing
+- Limits: never ask the user to set limits. Show those in force and go on. Before every AI call run `ledger gate --module <kind>`; if it refuses, do not make the call. Usage is collected automatically; never ask for token totals.
+- Work: one work record per unit of work, linked to the plan item (`step begin … --task <id>`, `step end`). Plan, work and attempt history stay linked by stable IDs.
+- Approval: never run code, attach a stack or hand over a plan file without the user's approval of exactly what was shown.
+- Plan: `plan show` names the owner. Core owns it: change it with `plan upsert`. A stack owns it: Core only reads.
+- Judgment steps: first a quiet Core check of the records, then the extension's review if one is attached and approved, then merge and save with `plan upsert` / `plan view add`. Without an extension, Core's view alone.
+- A stage the attached stack defines follows that stack's rules. Every other stage follows the Core procedure.
 
-For a completed run, update the extension's active work state, show the completed status first, then show the report. Report any `warning:` line the commands print. If the required cycle or collector is unavailable, report that limitation and continue only with the Core-only behavior the user requested.
+## 4. Reading the internal skills
+
+`skill internal` lists them; `skill internal <name>` prints one. They are not tool skills and are never shown to the user. Each has the same header: input, records to read, records to write, commands, when to ask, extension rules first.
+
+## 5. Finishing
+
+Show the status first, then the report. Report every `warning:` line the commands printed. If the required cycle or collector is unavailable, say so and continue only with the Core-only behaviour the user asked for. Then `step end talk`.

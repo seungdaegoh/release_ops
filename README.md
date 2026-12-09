@@ -67,6 +67,21 @@ Layers, later wins, merged key by key (lists are replaced, `null` = unset):
 
 State lives in `$RELEASE_OPS_STATE_DIR`, the `state_dir` setting, or `<root>/ops/`.
 
+## Steps, status and the agent's skills
+
+The agent skill `talk` calls Core through a few thin commands; you rarely type them yourself.
+
+```sh
+release-ops --root . step begin talk            # time rule of the step's kind + a work record (reused if open)
+release-ops --root . step end talk              # finish and account the work, stop the time (autonomous: seal)
+release-ops --root . step check                 # time sessions and works still open; exit 1 if any
+release-ops --root . skill internal             # Core's internal procedures; `skill internal <name>` prints one
+```
+
+`step begin` exits 3 at a reached time limit and 4 near it (ask the person, `time ack`, begin again) and starts no work in
+both cases. `step end` closes the time even if the accounting fails (exit 1); running it again repeats only the accounting.
+`checkup` and `ledger sync` also list anything left open.
+
 ## Attaching a library
 
 ```sh
