@@ -10,6 +10,7 @@ from datetime import datetime
 from release_ops.ext.stacks import StackStore
 from release_ops.ledger import ai_time, ledger as led, user_time
 from release_ops.plan import PlanStore
+from release_ops.plan.views import ViewStore
 from release_ops.plan.owner import plan_owner
 from release_ops.supervisor.steps import open_items_warning
 from release_ops.work import record
@@ -62,14 +63,15 @@ def _work(ctx, registry, recent=5):
 
 def _plan(ctx):
     owner = plan_owner(ctx.config)
+    views = len(ViewStore(ctx).list())
     if owner:
-        return {"owner": owner, "source": str(ctx.root / ((ctx.config.get("plan") or {}).get("source") or ""))}
+        return {"owner": owner, "source": str(ctx.root / ((ctx.config.get("plan") or {}).get("source") or "")), "views": views}
     items = PlanStore(ctx).list()
     by_status = {}
     for item in items:
         by_status[item["status"]] = by_status.get(item["status"], 0) + 1
     edited = sorted(str(p) for p in (ctx.state_dir / "plan").glob("todo.edited*.md"))
-    out = {"owner": "core", "items": len(items), "by_status": by_status, "open_questions": sum(len(i.get("open_questions") or []) for i in items)}
+    out = {"owner": "core", "items": len(items), "by_status": by_status, "open_questions": sum(len(i.get("open_questions") or []) for i in items), "views": views}
     if edited:
         out["edited_views"] = edited
     return out

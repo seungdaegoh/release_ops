@@ -8,6 +8,7 @@ from pathlib import Path
 
 from release_ops.ext.stacks import StackStore, inspect_stack
 from release_ops.plan import PlanStore
+from release_ops.plan.views import ViewStore
 from release_ops.plan.owner import PlanConflict, plan_owner, read_plan
 from release_ops.supervisor import steps
 from release_ops.supervisor.service import save_plan_item
@@ -56,6 +57,14 @@ def add_arguments(top):
 
     plan = top.add_parser("plan", help="the plan and who owns its file").add_subparsers(dest="plan_cmd", required=True)
     plan.add_parser("show")
+    views = plan.add_parser("view", help="views of a second reviewer, kept apart from the plan items (any plan owner)").add_subparsers(dest="view_cmd", required=True)
+    p = views.add_parser("add", help="append one view; the summary is stored as given")
+    p.add_argument("--item", required=True, help="the plan's own id string for the item")
+    p.add_argument("--source", required=True, help="who reviewed: the extension or stack name")
+    p.add_argument("--skill", required=True, help="the skill that reviewed")
+    p.add_argument("--summary", required=True)
+    p.add_argument("--differs", action="store_true", help="the view differs from Core's own")
+    views.add_parser("list").add_argument("--item")
     p = plan.add_parser("upsert", help="save one plan item (JSON); only while Core owns the plan file")
     p.add_argument("--item", help="JSON object; default: standard input")
 
@@ -151,7 +160,20 @@ def _skill(ctx, registry, args):
     return 0
 
 
+def _plan_view(ctx, args):
+    store = ViewStore(ctx)
+    if args.view_cmd == "list":
+        _print({"views": store.list(args.item)})
+        return 0
+    saved = store.add({"item_id": args.item, "source": args.source, "skill": args.skill, "summary": args.summary,
+                       "differs_from_core": args.differs}, ctx.now)
+    _print({"view": saved})
+    return 0
+
+
 def _plan(ctx, args):
+    if args.plan_cmd == "view":
+        return _plan_view(ctx, args)
     owner = plan_owner(ctx.config)
     if args.plan_cmd == "show":
         if owner:
