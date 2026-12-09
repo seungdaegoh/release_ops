@@ -17,6 +17,7 @@ from release_ops.plan import owner as plan_owner_mod
 
 _SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", "reports"}
 _MAX_DEPTH = 8
+_POINTER_DIRS = {".claude", ".agents"}  # tool folders; their SKILL.md files usually point at a master elsewhere
 DECLARATION = "stack.json"
 
 
@@ -213,15 +214,16 @@ def _code_files(source, data):
 
 def _scanned(source):
     """Without a declaration: look at the whole folder."""
-    skills, knowledge, policies = [], [], []
+    masters, pointers, knowledge, policies = [], [], [], []
     for path, relative in _files(source):
         if path.name == "SKILL.md":
-            skills.append({"name": path.parent.name, "path": str(path), "sha256": _sha(path)})
+            found = pointers if _POINTER_DIRS & set(Path(relative).parts) else masters
+            found.append({"name": path.parent.name, "path": str(path), "sha256": _sha(path)})
         if path.name in ("AGENTS.md", "CLAUDE.md"):
             policies.append(str(path))
         if path.suffix.lower() in (".md", ".rst", ".txt") and any(part.lower() in ("docs", "wiki", "knowledge") for part in Path(relative).parts[:-1]):
             knowledge.append(str(path))
-    return skills, sorted(knowledge), sorted(policies)
+    return masters or pointers, sorted(knowledge), sorted(policies)
 
 
 def inspect_stack(ctx, source, name=None, external=None):

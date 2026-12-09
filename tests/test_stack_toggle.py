@@ -124,6 +124,21 @@ class GeneratedDeclarationTest(StackCase):
         self.assertTrue(Path(got["kept_declaration"]).is_file())
 
 
+class PointerFolderTest(StackCase):
+    def test_a_tool_pointer_beside_the_master_is_not_a_second_skill(self):
+        self.write(".claude/skills/review/SKILL.md", "---\nname: review\ndescription: pointer\n---\n")
+        self.write(".agents/skills/review/SKILL.md", "---\nname: review\ndescription: pointer\n---\n")
+        self.ok("stack", "attach", "libs/notes")
+        self.assertEqual(self.skills(), ["review"])
+        self.ok("skill", "show", "review")
+
+    def test_a_folder_that_keeps_its_skills_only_there_still_offers_them(self):
+        os.unlink(self.lib / "skills" / "review" / "SKILL.md")
+        self.write(".claude/skills/review/SKILL.md", "---\nname: review\ndescription: only copy\n---\n")
+        self.ok("stack", "attach", "libs/notes")
+        self.assertEqual(self.skills(), ["review"])
+
+
 class ToggleTest(StackCase):
     def test_disable_hides_the_stack_and_enable_brings_it_back(self):
         self.ok("stack", "attach", "libs/notes")
