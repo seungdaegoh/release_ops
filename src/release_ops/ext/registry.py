@@ -1,6 +1,12 @@
 """Where plug-ins attach. Core only reads from it; it never imports a plug-in."""
 
 
+from release_ops.ext.api import Cycle, Step
+
+# Core's own use case: the entry skill `talk` (a person is present) hands a plan item to `work` (the AI alone). The names are
+# Core's own stage names, not a domain's. They are reserved: an extension may declare them with the same kind, never another.
+BUILTIN_CYCLE = Cycle("core", [Step("talk", "attended"), Step("work", "autonomous")], handoff="plan item id", builtin=True)
+
 CORE_SETTING_KEYS = ("limits", "daily_limits", "timezone", "reset", "user_time", "mode", "state_dir", "extensions",
                      "policy_version", "plan")
 
@@ -23,6 +29,7 @@ class Registry:
         self.config_blocks = {}    # name -> defaults dict: a plug-in's own settings block (its keys are the known keys)
         self.loaded = []           # (module, status, detail)
         self.warnings = []
+        self.add_cycle(BUILTIN_CYCLE)   # Core's own talk -> work cycle comes first; extensions attach on top of it
 
     def add_usage_source(self, source):
         self.usage_sources.append(source)
@@ -53,7 +60,7 @@ class Registry:
             if kinds.get(st.name, st.kind) != st.kind:
                 raise ValueError("step %r is already declared as %s" % (st.name, kinds[st.name]))
         if any(c.id == cycle.id for c in self.cycles):
-            raise ValueError("cycle %r is already declared" % cycle.id)
+            raise ValueError("cycle %r is already declared%s" % (cycle.id, " (built into Core)" if cycle.id == BUILTIN_CYCLE.id else ""))
         self.cycles.append(cycle)
 
     def add_stack(self, stack):

@@ -28,11 +28,11 @@ class CycleTest(TempRoot):
         reg = Registry()
         reg.add_cycle(talk_work())
         with self.assertRaises(ValueError):
-            reg.add_cycle(Cycle("other", [Step("talk", "autonomous")]))       # talk is attended elsewhere
+            reg.add_cycle(Cycle("other", [Step("talk", "autonomous")]))       # talk is attended in Core's own cycle
         with self.assertRaises(ValueError):
             reg.add_cycle(talk_work())                                        # same id
         reg.add_cycle(Cycle("see-do", [Step("see", "attended"), Step("work", "autonomous")]))   # a shared step name with the same kind is fine
-        self.assertEqual([c.id for c in reg.cycles], ["talk-work", "see-do"])
+        self.assertEqual([c.id for c in reg.cycles], ["core", "talk-work", "see-do"])
 
     def test_user_time_takes_step_kinds_from_cycles_without_settings(self):
         reg = Registry()
@@ -66,7 +66,8 @@ class CycleTest(TempRoot):
         self.write_settings()
         env = {"PYTHONPATH": "%s:%s" % (Path(__file__).resolve().parents[1] / "src", pkg), "PATH": "/usr/bin:/bin"}
         run = lambda *a: subprocess.run([sys.executable, "-m", "release_ops.cli", "--root", str(self.root), *a], cwd=self.cwd, env=env, capture_output=True, text=True)
-        self.assertEqual(run("cycle", "list").stdout.strip(), "talk-work\ttalk(attended) -> work(autonomous)")
+        self.assertEqual(run("cycle", "list").stdout.strip().splitlines(),
+                         ["core\ttalk(attended) -> work(autonomous)\tbuilt-in", "talk-work\ttalk(attended) -> work(autonomous)"])
         shown = run("cycle", "show", "talk-work").stdout
         self.assertIn("handoff: action_items", shown)
         self.assertIn("scheduled", shown)
@@ -77,3 +78,40 @@ class CycleTest(TempRoot):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuiltinCycleTest(TempRoot):
+    def test_core_declares_the_cycle_core_before_any_extension(self):
+        reg = Registry()
+        self.assertEqual([c.id for c in reg.cycles], ["core"])
+        core = reg.cycles[0]
+        self.assertTrue(core.builtin)
+        self.assertEqual([(s.name, s.kind, s.trigger) for s in core.steps], [("talk", "attended", "manual"), ("work", "autonomous", "manual")])
+
+    def test_time_is_counted_with_no_extension_at_all(self):
+        ctx = self.ctx("2026-11-30T09:00:00" + TZ)
+        reg = Registry()
+        self.assertEqual(ut.run(ctx, reg, "start", "talk").code, 0)
+        self.assertEqual(ut.run(ctx, reg, "call", "work").code, 0)
+
+    def test_an_extension_may_declare_talk_and_work_with_the_same_kind_but_not_another_kind(self):
+        reg = Registry()
+        reg.add_cycle(talk_work())
+        with self.assertRaises(ValueError) as caught:
+            reg.add_cycle(Cycle("bad", [Step("talk", "autonomous")]))
+        self.assertIn("talk", str(caught.exception))
+        with self.assertRaises(ValueError):
+            reg.add_cycle(Cycle("bad2", [Step("work", "attended")]))
+
+    def test_the_cycle_id_core_is_reserved(self):
+        with self.assertRaises(ValueError):
+            Registry().add_cycle(Cycle("core", [Step("other", "attended")]))
+
+    def test_cycle_list_marks_the_builtin_cycle(self):
+        import io, contextlib
+        from release_ops import cli
+        reg = Registry()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli._cycle(reg, type("A", (), {"cycle_cmd": "list"})())
+        self.assertEqual(out.getvalue().strip(), "core\ttalk(attended) -> work(autonomous)\tbuilt-in")

@@ -37,6 +37,7 @@ class Cycle:
     id: str
     steps: tuple
     handoff: str = ""
+    builtin: bool = False      # True only for the cycle Core declares itself (`core`); it cannot be turned off
 
     def __post_init__(self):
         object.__setattr__(self, "steps", tuple(self.steps))

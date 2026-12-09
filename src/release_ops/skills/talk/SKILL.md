@@ -24,7 +24,7 @@ Commands below are `release-ops --root <workspace> ...` (`python3 -m release_ops
 
 Never ask the user to choose or set limits, during setup or before work. Show the limits in force and continue; an unset limit does not apply.
 
-Open one work record per unit of work (`work start`, then `work finish --outcome ...`) and keep plan, work, and attempt history linked by stable IDs. For a declared stage, record time with `time start|stop <step>` (attended) or `time call|seal <step>` (autonomous). A stack's own records are separate from these; keep both.
+Open one work record per unit of work (`work start`, then `work finish --outcome ...`) and keep plan, work, and attempt history linked by stable IDs. Core itself declares the cycle `core`: step `talk` (attended) and step `work` (autonomous), so time counts even when no extension is attached. One conversation is one `talk` session: start it when the conversation starts (`time start talk`), run `time check talk` before each question to the user, and stop it in the closing answer (`time stop talk`); a session left open is closed with 0 minutes at the next start, so it is counted too low. Autonomous work is `time call work`. For a stage an extension declares, use that stage's name the same way: `time start|stop <step>` (attended) or `time call|seal <step>` (autonomous). A stack's own records are separate from these; keep both.
 
 Before an AI call, apply the configured budget gate through the Core integration (`ledger gate`). If it refuses, do not make the call. Let registered lifecycle hooks and UsageSource collectors capture usage automatically; never ask the user to type token totals during ordinary work.
 

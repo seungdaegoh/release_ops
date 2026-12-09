@@ -60,7 +60,7 @@ def build_parser(registry=None):
     t.add_argument("--mode")
     t.add_argument("--minutes", type=float)
     t.add_argument("--note")
-    cy = top.add_parser("cycle", help="use cases declared by plug-ins")
+    cy = top.add_parser("cycle", help="use cases: the built-in core cycle and those declared by plug-ins")
     cs = cy.add_subparsers(dest="cycle_cmd", required=True)
     cs.add_parser("list")
     cs.add_parser("show").add_argument("id")
@@ -136,14 +136,15 @@ def _gate(ctx, registry, args):
 def _cycle(registry, args):
     if args.cycle_cmd == "list":
         for c in registry.cycles:
-            print("%s\t%s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
+            line = "%s\t%s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps))
+            print(line + "\tbuilt-in" if c.builtin else line)
         return 0
     found = [c for c in registry.cycles if c.id == args.id]
     if not found:
         print("release-ops: no cycle %r" % args.id, file=sys.stderr)
         return 2
     c = found[0]
-    print("cycle %s   handoff: %s" % (c.id, c.handoff or "-"))
+    print("cycle %s   handoff: %s%s" % (c.id, c.handoff or "-", "   (built into Core)" if c.builtin else ""))
     for st in c.steps:
         print("  %-24s %-11s trigger=%s" % (st.name, st.kind, st.trigger))
     return 0
