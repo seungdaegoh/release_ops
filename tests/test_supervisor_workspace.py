@@ -75,3 +75,19 @@ def test_the_name_supervise_is_never_installed_as_a_pointer(tmp_path):
 
     assert not list(root.glob(".claude/skills/supervise"))
     assert not list(root.glob(".agents/skills/supervise"))
+
+
+def test_plan_show_tells_when_the_edited_copy_of_the_view_is_waiting(tmp_path, capsys):
+    import json
+    from release_ops import cli
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "ops.json").write_text(json.dumps({"state_dir": str(tmp_path / "state")}), encoding="utf-8")
+    assert cli.main(["--root", str(root), "plan", "show"]) == 0
+    assert "edited_views" not in json.loads(capsys.readouterr().out)
+    waiting = tmp_path / "state" / "plan" / "todo.edited.md"
+    waiting.parent.mkdir(parents=True, exist_ok=True)
+    waiting.write_text("# my change\n", encoding="utf-8")
+    assert cli.main(["--root", str(root), "plan", "show"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["edited_views"] == [str(waiting)]

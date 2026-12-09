@@ -53,3 +53,16 @@ def test_a_view_written_under_the_old_entry_name_is_still_recognized_as_owned(tm
 
     assert result["written"] is True and result["conflict"] is False
     assert "edit through talk" in (root / "todo.md").read_text(encoding="utf-8")
+
+
+def test_the_view_shows_open_questions_and_omits_an_empty_acceptance_block():
+    from release_ops.plan.view import render_todo
+    text = render_todo([{"id": "T-1", "title": "Unclear", "status": "planned", "open_questions": ["Which format?", "Who reviews?"]}])
+    assert "- Open questions:\n  - Which format?\n  - Who reviews?" in text
+    assert "Acceptance" not in text
+
+
+def test_the_view_shows_both_when_an_item_has_both():
+    from release_ops.plan.view import render_todo
+    text = render_todo([{"id": "T-2", "title": "Mixed", "status": "ready", "acceptance": ["done"], "open_questions": ["later?"]}])
+    assert "- Acceptance:\n  - done" in text and "- Open questions:\n  - later?" in text

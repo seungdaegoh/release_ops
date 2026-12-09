@@ -44,3 +44,42 @@ def test_plan_store_links_work_once(tmp_path):
     assert item["work_ids"] == ["W-1"]
     with pytest.raises(KeyError, match="unknown plan item"):
         store.link_work("missing", "W-2", at)
+
+
+def test_a_planned_item_may_have_open_questions_instead_of_acceptance(tmp_path):
+    store = make_store(tmp_path)
+    at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    saved = store.upsert({"id": "T-9", "title": "Not yet clear", "status": "planned", "open_questions": ["Which report format?"]}, at)
+    assert saved["open_questions"] == ["Which report format?"]
+    blocked = store.upsert({"id": "T-10", "title": "Waiting", "status": "blocked", "open_questions": ["Who approves?"]}, at)
+    assert blocked["status"] == "blocked"
+
+
+@pytest.mark.parametrize("status", ["ready", "in_progress", "completed"])
+def test_a_started_or_finished_item_needs_acceptance(tmp_path, status):
+    store = make_store(tmp_path)
+    at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="acceptance"):
+        store.upsert({"id": "T-11", "title": "No criteria", "status": status, "open_questions": ["still unknown"]}, at)
+
+
+def test_a_planned_item_with_neither_acceptance_nor_questions_is_refused(tmp_path):
+    store = make_store(tmp_path)
+    at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="acceptance or open_questions"):
+        store.upsert({"id": "T-12", "title": "Empty", "status": "planned"}, at)
+
+
+def test_open_questions_must_be_a_list_of_text(tmp_path):
+    store = make_store(tmp_path)
+    at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="open_questions"):
+        store.upsert({"id": "T-13", "title": "Bad", "status": "planned", "open_questions": "one string"}, at)
+    with pytest.raises(ValueError, match="open_questions"):
+        store.upsert({"id": "T-13", "title": "Bad", "status": "planned", "open_questions": [1]}, at)
+
+
+def test_a_cancelled_item_needs_neither(tmp_path):
+    store = make_store(tmp_path)
+    at = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    assert store.upsert({"id": "T-14", "title": "Dropped", "status": "cancelled"}, at)["status"] == "cancelled"

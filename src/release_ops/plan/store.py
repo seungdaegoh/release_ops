@@ -29,11 +29,17 @@ class PlanStore:
 
     def upsert(self, item, at):
         """Create or revise an item while preserving every prior revision."""
-        required = ("id", "title", "status", "acceptance")
-        if any(not item.get(key) for key in required):
-            raise ValueError("plan item requires id, title, status, and acceptance")
+        if any(not item.get(key) for key in ("id", "title", "status")):
+            raise ValueError("plan item requires id, title, and status")
         if item["status"] not in ("planned", "ready", "in_progress", "blocked", "completed", "cancelled"):
             raise ValueError("unsupported plan status: %r" % item["status"])
+        questions = item.get("open_questions")
+        if questions is not None and not (isinstance(questions, list) and all(isinstance(q, str) and q for q in questions)):
+            raise ValueError("open_questions must be a list of non-empty text")
+        if item["status"] in ("ready", "in_progress", "completed") and not item.get("acceptance"):
+            raise ValueError("a %s plan item requires acceptance criteria" % item["status"])
+        if item["status"] in ("planned", "blocked") and not (item.get("acceptance") or questions):
+            raise ValueError("a %s plan item requires acceptance or open_questions" % item["status"])
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock_path.open("a+") as lock:
             lock_exclusive(lock)

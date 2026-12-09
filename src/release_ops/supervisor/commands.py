@@ -126,7 +126,12 @@ def _plan(ctx, args):
         if owner:
             _print({"owner": owner, "source": str(ctx.root / (ctx.config["plan"].get("source") or "")), "core_may_write": False})
         else:
-            _print({"owner": "core", "core_may_write": True, "items": PlanStore(ctx).list()})
+            shown = {"owner": "core", "core_may_write": True, "items": PlanStore(ctx).list()}
+            # A person edited the generated view: the edit was kept aside. Say so until it has been taken into the plan.
+            edited = sorted(str(path) for path in (ctx.state_dir / "plan").glob("todo.edited*.md"))
+            if edited:
+                shown["edited_views"] = edited
+            _print(shown)
         return 0
     try:
         item = json.loads(args.item if args.item is not None else sys.stdin.read())
