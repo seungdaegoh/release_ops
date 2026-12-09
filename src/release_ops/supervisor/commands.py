@@ -1,4 +1,4 @@
-"""`stack`, `skill` and `plan` commands: what the supervise skill calls. Output is JSON for the agent.
+"""`stack`, `skill` and `plan` commands: what the talk skill calls. Output is JSON for the agent.
 
 Exit codes: 0 done, 1 refused (an approval does not match, or a conflict the user must settle), 2 usage error.
 """

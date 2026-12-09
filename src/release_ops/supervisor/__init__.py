@@ -1,4 +1,4 @@
-"""Internal request routing used by the single user-facing supervise skill."""
+"""Internal request routing used by the single user-facing talk skill."""
 
 from release_ops.supervisor.workflow import route_request, step_kind
 from release_ops.supervisor.skills import internal_skill_names, list_attached_skills, read_internal_skill

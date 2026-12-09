@@ -16,7 +16,7 @@ from release_ops.ledger import ledger as led
 from release_ops.ledger import usage as usage_mod
 from release_ops.ledger import user_time
 from release_ops.plan.owner import plan_owner
-from release_ops.supervisor import commands as supervise_commands
+from release_ops.supervisor import commands as talk_commands
 from release_ops.supervisor.setup import SetupConflict, setup_workspace
 from release_ops.work import record as work
 
@@ -27,7 +27,7 @@ def build_parser(registry=None):
     ap.add_argument("--config", help="server-owned settings overlay (default: $RELEASE_OPS_CONFIG)")
     ap.add_argument("--now", help=argparse.SUPPRESS)  # tests: a fixed timezone-aware ISO time
     top = ap.add_subparsers(dest="group", required=True)
-    setup = top.add_parser("setup", help="create ops/, ops.json, todo.md, and the supervise skill pointer")
+    setup = top.add_parser("setup", help="create ops/, ops.json, todo.md, and the talk skill pointer")
     setup.add_argument("--state-dir", help="choose a different Core state directory if ops/ is already in use")
     setup.add_argument("--view", help="choose a different generated plan view path if todo.md already exists")
     setup.add_argument("--tools", choices=("auto", "claude", "agents", "none"), default="auto",
@@ -67,7 +67,7 @@ def build_parser(registry=None):
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
     top.add_parser("doctor", help="settings and where they came from, state folder, plug-ins, collection problems")
-    supervise_commands.add_arguments(top)
+    talk_commands.add_arguments(top)
     if registry:
         for command in registry.commands:
             command.add_cli(top)
@@ -232,7 +232,7 @@ def _print_limits(ctx):
 
 def _dispatch(ctx, registry, args, id_factory):
     if args.group in ("stack", "skill", "plan"):
-        return supervise_commands.run(ctx, registry, args)
+        return talk_commands.run(ctx, registry, args)
     if args.group == "work":
         return work.run(ctx, registry, args, id_factory)
     if args.group == "setup":
@@ -255,7 +255,7 @@ def _dispatch(ctx, registry, args, id_factory):
         if result["todo_conflict"]:
             print("warning:    kept existing todo.md; choose another view path to enable the generated plan", file=sys.stderr)
         _print_limits(replace(ctx, config=load_config(args.root, config_path=args.config)))
-        print("next: invoke supervise in your agent tool")
+        print("next: invoke talk in your agent tool")
         return 0
     if args.group == "ledger":
         return _ledger(ctx, registry, args)

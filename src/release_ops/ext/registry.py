@@ -16,8 +16,8 @@ class Registry:
         self.commands = []
         self.cycles = []           # Cycle objects: the use cases
         self.stacks = []           # attached stack metadata; source trees are never copied into Core
-        self.skill_dirs = []       # skill documents selected internally by supervise, never tool pointers
-        self.knowledge_dirs = []   # read-only reference directories selected by supervise
+        self.skill_dirs = []       # skill documents selected internally by talk, never tool pointers
+        self.knowledge_dirs = []   # read-only reference directories selected by talk
         self.span_resolvers = []   # callables (ctx, usage_event) -> [(start, end)] or None, for events stored without spans
         self.deductions = []       # callables (ctx, work_state, start, end) -> {week_start_iso: hours}
         self.config_blocks = {}    # name -> defaults dict: a plug-in's own settings block (its keys are the known keys)

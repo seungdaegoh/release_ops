@@ -1,6 +1,6 @@
 """Select internal procedures without exposing them as user-facing skills.
 
-The agent-facing `supervise` skill interprets natural-language requests and asks
+The agent-facing `talk` skill interprets natural-language requests and asks
 this module for the matching procedure sequence. This module does not infer an
 attended/autonomous step; an attached use case must declare it in a Cycle.
 """
@@ -30,7 +30,7 @@ _RETRY_TARGETS = {
 def route_request(intent, retry_target=None):
     """Return internal skill names for a normalized request intent.
 
-    `intent` is supplied by the `supervise` agent procedure, not guessed from
+    `intent` is supplied by the `talk` agent procedure, not guessed from
     runtime state. Retrying requires an explicit target so a whole cycle is
     never replayed by default.
     """
@@ -41,7 +41,7 @@ def route_request(intent, retry_target=None):
     try:
         return _ROUTES[intent]
     except KeyError:
-        raise ValueError("unknown supervise intent: %s" % intent)
+        raise ValueError("unknown talk intent: %s" % intent)
 
 
 def step_kind(registry, step_name):

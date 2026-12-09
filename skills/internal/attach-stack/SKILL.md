@@ -11,4 +11,4 @@ Attach an extension or another library. Commands are `release-ops --root <worksp
 
 Later: `stack sync` after the library changed (changed code stays off until `stack approve <name> --sha <new digest>` is approved), `stack detach <name>` to remove it (restores the previous plan entry). If a command reports a conflict, put the choice to the user.
 
-Keep every attached skill internal; the only tool-facing Ops pointer remains `supervise`.
+Keep every attached skill internal; the only tool-facing Ops pointer remains `talk`.

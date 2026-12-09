@@ -39,3 +39,17 @@ def test_sync_view_backs_up_edits_before_regenerating(tmp_path):
     assert result["backup"]
     assert Path(result["backup"]).read_text(encoding="utf-8").endswith("manual edit\n")
     assert "T-2 — New" in path.read_text(encoding="utf-8")
+
+
+def test_a_view_written_under_the_old_entry_name_is_still_recognized_as_owned(tmp_path):
+    from release_ops.core.context import Context
+    from release_ops.plan.view import sync_view
+    root = tmp_path / "project"
+    root.mkdir()
+    ctx = Context.create(root, environ={"RELEASE_OPS_STATE_DIR": str(tmp_path / "state")})
+    (root / "todo.md").write_text("<!-- release-ops: generated plan view; edit through supervise -->\n\n# Work plan\n", encoding="utf-8")
+
+    result = sync_view(ctx, [])
+
+    assert result["written"] is True and result["conflict"] is False
+    assert "edit through talk" in (root / "todo.md").read_text(encoding="utf-8")

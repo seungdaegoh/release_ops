@@ -1,4 +1,4 @@
-"""Internal Core lifecycle calls used by the agent-facing supervise procedure."""
+"""Internal Core lifecycle calls used by the agent-facing talk procedure."""
 from release_ops.ledger import gate, usage, user_time
 from release_ops.plan import PlanStore, sync_view
 from release_ops.plan.owner import PlanConflict, plan_owner

@@ -118,7 +118,7 @@ def test_setup_uses_cloned_ops_checkout_as_state_and_parent_as_workspace(tmp_pat
     attached = json.loads((checkout / "attached.json").read_text())
     assert attached["owner"] == "release-ops"
     assert attached["stacks"] == []
-    assert (checkout / "skills" / "supervise" / "SKILL.md").is_file()
+    assert (checkout / "skills" / "talk" / "SKILL.md").is_file()
     internal_names = {
         "plan", "run", "status", "request-intake", "diagnose-run", "wrap-up-run",
         "solve-problem", "retry-workflow", "review-plan", "improve-extension-skill", "attach-stack",
@@ -136,8 +136,8 @@ def test_setup_uses_cloned_ops_checkout_as_state_and_parent_as_workspace(tmp_pat
     assert (checkout / "README.md").read_text() == "# Core source README\n"
     assert (checkout / "pyproject.toml").read_text() == '[project]\nname = "release_ops"\n'
     assert not (checkout / "ops").exists()
-    assert (root / ".claude" / "skills" / "supervise" / "SKILL.md").is_file()
-    assert (root / ".agents" / "skills" / "supervise" / "SKILL.md").is_file()
+    assert (root / ".claude" / "skills" / "talk" / "SKILL.md").is_file()
+    assert (root / ".agents" / "skills" / "talk" / "SKILL.md").is_file()
 
 
 def test_the_stack_registry_is_local_and_a_clone_without_it_still_owns_its_state(tmp_path):

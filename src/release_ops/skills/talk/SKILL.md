@@ -1,11 +1,11 @@
 ---
-name: supervise
-description: Plan, run, inspect, and recover work using the configured Ops Core and extensions.
+name: talk
+description: Talk through ideas with the user and carry the work forward: gather goals, completion criteria and constraints into a plan, run it, show status, and recover, using the configured Ops Core and extensions.
 ---
 
-# Supervise
+# Talk
 
-This is the only user-facing Ops Core skill. Understand the user's request and current plan/work state, then apply the matching procedure from `skills/internal/`. Do not ask the user to invoke internal skills or accounting commands.
+This is the only user-facing Ops Core skill. It is where ideas are gathered and where the work is carried through to the end; the name does not mean the skill only chats. The name `supervise` is reserved for a possible future skill and is not installed. Understand the user's request and current plan/work state, then apply the matching procedure from `skills/internal/`. Do not ask the user to invoke internal skills or accounting commands.
 
 Commands below are `release-ops --root <workspace> ...` (`python3 -m release_ops.cli` is the same program).
 

@@ -8,7 +8,8 @@ from pathlib import Path
 from release_ops.core.lock import lock_exclusive, replace_atomic, unlock
 from release_ops.plan.owner import plan_owner
 
-_MARKER = "<!-- release-ops: generated plan view; edit through supervise -->"
+_MARKER = "<!-- release-ops: generated plan view; edit through talk -->"
+_LEGACY_MARKERS = ("<!-- release-ops: generated plan view; edit through supervise -->",)   # views written before the rename
 DEFAULT_VIEW = "todo.md"
 
 
@@ -57,7 +58,7 @@ def sync_view(ctx, items, path=None):
                 pass
             if path.exists():
                 old = path.read_text(encoding="utf-8", errors="replace")
-                if _MARKER not in old:
+                if _MARKER not in old and not any(m in old for m in _LEGACY_MARKERS):
                     return {"path": str(path), "written": False, "conflict": True, "backup": None}
                 old_hash = hashlib.sha256(old.encode("utf-8")).hexdigest()
                 if (previous.get("sha256") and previous["sha256"] != old_hash) or (not previous.get("sha256") and old_hash != digest):
