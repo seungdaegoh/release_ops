@@ -93,7 +93,11 @@ def _ledger(ctx, registry, args):
         event = {"id": args.id, "tokens": args.tokens or 0, "execution_hours": args.hours, "at": at.isoformat(), "source": args.source}
         if args.tokens is None:
             event["tokens_known"] = False
-        ledger = led.write_ledger(ctx, event)
+        try:
+            ledger = led.write_ledger(ctx, event)
+        except ValueError as exc:        # the same id with other content: the first record stays, say so in one line
+            print("release-ops: %s (id %s); the first record was kept" % (exc, args.id), file=sys.stderr)
+            return 2
     else:
         ledger = led.write_ledger(ctx)
     if args.ledger_cmd == "time":
