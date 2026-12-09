@@ -209,17 +209,23 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
     m = dict(MESSAGES, **(messages or {}))
     now = ctx.now
     res = Result()
+    attended = list(s["attended"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "attended"]
+    autonomous = list(s["autonomous"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "autonomous"]
+    kind = "attended" if step in attended else ("autonomous" if step in autonomous else None)
+
+    def counted(active):
+        """The one place the hook is emitted. Every payload has the same keys (see DESIGN 11.5)."""
+        registry.emit("step.counted", ctx, {"step": step, "kind": kind, "action": cmd, "mode": mode, "active": active})
+
     for check in registry.activation_checks:
         active, reason = check.is_active(ctx)
         if not active:
             if cmd in ("status", "add"):
                 res.out.append(m["inactive"] % {"reason": reason})
             if cmd in ("start", "call"):
-                registry.emit("step.counted", ctx, {"step": step, "mode": mode})
+                counted(False)
             return res.finish(0)
     store = Store(ctx, s)
-    attended = list(s["attended"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "attended"]
-    autonomous = list(s["autonomous"]) + [st.name for c in registry.cycles for st in c.steps if st.kind == "autonomous"]
     manual_only = s["manual_only"]
     watched = [p for w in registry.watched_files for p in w.paths(ctx)]
     stamp = now.isoformat(timespec="seconds")
@@ -239,7 +245,7 @@ def run(ctx, registry, cmd, step=None, mode=None, minutes=None, note=None, setti
         res.err.append(m["invalid"] % {"step": step, "cmd": cmd, "attended": ", ".join(attended), "autonomous": ", ".join(autonomous)})
         return res.finish(1)
     if cmd in ("start", "call"):
-        registry.emit("step.counted", ctx, {"step": step, "mode": mode})
+        counted(True)
 
     def exceeded(day, week):
         out = []

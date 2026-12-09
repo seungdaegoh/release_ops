@@ -11,10 +11,7 @@ def begin_step(ctx, registry, name):
     if kind is None:
         raise ValueError("step %r is not declared by an attached cycle" % name)
     command = "start" if kind == "attended" else "call"
-    result = user_time.run(ctx, registry, command, name)
-    if result.code == 0:
-        registry.emit("step.counted", ctx, {"step": name, "kind": kind, "action": command})
-    return result
+    return user_time.run(ctx, registry, command, name)    # user_time.run emits step.counted, once
 
 
 def finish_step(ctx, registry, name):
