@@ -133,3 +133,28 @@ class StepCommandTest(TempRoot):
         self.assertIn("open time session: step talk", sync.stderr)
         self.ok("step", "end", "talk", now="2026-11-30T09:25:00")
         self.assertNotIn("open time session", self.cli("checkup").stdout)
+
+
+class StepLinksPlanItemTest(TempRoot):
+    """Found by core_checks S3: `step begin --task` said it linked the plan item, but the item's work_ids stayed empty."""
+    cli = StepCommandTest.cli
+    ok = StepCommandTest.ok
+
+    def item(self, item_id):
+        shown = json.loads(self.cli("plan", "show").stdout)
+        return next((i for i in shown["items"] if i["id"] == item_id), None)
+
+    def test_begin_with_a_task_adds_the_work_to_the_plan_item_once(self):
+        self.ok("plan", "upsert", "--item", json.dumps({"id": "T-9", "title": "t", "status": "ready", "acceptance": ["a"]}))
+        first = self.ok("step", "begin", "work", "--task", "T-9")
+        again = self.ok("step", "begin", "work", "--task", "T-9")             # the open work is reused
+        self.assertEqual(again["work_id"], first["work_id"])
+        item = self.item("T-9")
+        self.assertEqual(item["work_ids"], [first["work_id"]])
+        self.assertEqual(item["revision"], 2)
+        self.assertIn(first["work_id"], (self.root / "todo.md").read_text(encoding="utf-8"))      # the generated view shows it
+
+    def test_an_unknown_task_id_still_starts_the_work_and_says_so(self):
+        done = self.cli("step", "begin", "work", "--task", "T-404")
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("T-404", done.stderr)

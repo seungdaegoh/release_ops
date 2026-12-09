@@ -13,6 +13,8 @@ import sys
 from datetime import datetime
 
 from release_ops.ledger import user_time
+from release_ops.plan import PlanStore, sync_view
+from release_ops.plan.owner import plan_owner
 from release_ops.supervisor.service import begin_step, finish_step
 from release_ops.work import record
 
@@ -54,10 +56,28 @@ def begin(ctx, registry, step, tasks=(), title=None, mode=None):
     with record.start_lock(store):
         work_id, reused = record.start_work(store, step, list(tasks or []), ctx.now, title=title or "")
     out.update(started=True, work_id=work_id, reused=bool(reused))
+    if work_id:
+        _link_plan_items(ctx, work_id, tasks)
     if work_id is None:
         out["messages"].append("work not recorded: the entrypoint %r is excluded by policy" % step)
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
+
+
+def _link_plan_items(ctx, work_id, tasks):
+    """Add the work to each named plan item (once). A plan owned by a stack is not written; an unknown id only gets a note."""
+    if not tasks or plan_owner(ctx.config):
+        return
+    store = PlanStore(ctx)
+    linked = False
+    for task in tasks:
+        try:
+            store.link_work(task, work_id, ctx.now)
+            linked = True
+        except KeyError:
+            print("note: plan item %s does not exist; the work %s is recorded without a plan link" % (task, work_id), file=sys.stderr)
+    if linked:
+        sync_view(ctx, store.list())          # the generated view lists "Work:" per item
 
 
 def _unaccounted(store, step):
