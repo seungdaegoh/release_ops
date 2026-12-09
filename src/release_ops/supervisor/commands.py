@@ -99,7 +99,7 @@ def _stack(ctx, registry, args):
         out = _brief(stack)
         out["pending"] = [text for text, waiting in (
             ("code approval", stack["code_files"] and not stack["code_enabled"]),
-            ("plan file approval", stack["plan_source"] and not args.approve_plan)) if waiting]
+            ("plan file approval", stack["plan_source"] and stack.get("plan_written") is None)) if waiting]
         out["plan"] = read_plan(ctx.root)
         _print(out)
         return 0

@@ -111,9 +111,10 @@ release-ops --root . stack detach <name>                 # restores the plan ent
 
 A library may carry a `stack.json` that names its skill, knowledge, policy and code folders, an optional extension
 module, and the plan file it wants to own. For a library without one, `stack attach` scans the folder and writes the
-declaration in the state folder (`ops/stacks/<name>/stack.json`); the library itself is never written to. `stack sync`
+declaration in the state folder (`<root>/ops/stacks/<name>/stack.json`); the library itself is never written to. `stack sync`
 rescans while that file is untouched and follows it once you edit it. `detach` removes it, or sets an edited one aside.
-A turned-off library keeps its approvals and any plan file it owns. Its code runs only while it matches the digest you approved; `stack sync`
+A turned-off library keeps its approvals and any plan file it owns. Attaching the same folder again changes nothing,
+except an approval you give then for something still pending. Its code runs only while it matches the digest you approved; `stack sync`
 and `stack approve` handle later changes. Core writes only the `plan` entry of `ops.json`, and only with
 `--approve-plan`. While a library owns the plan file, Core reads it and never writes it.
 

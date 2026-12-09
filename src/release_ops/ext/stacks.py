@@ -399,8 +399,7 @@ class StackStore:
                     skill["name"] = declared
                     skill.pop("declared_name", None)
                 mine.add(declared)
-            if stack.get("declared"):
-                taken |= mine
+            taken |= mine
 
     def attach(self, source, name=None, approve_code=False, registry=None, approve_plan=False):
         summary = inspect_stack(self.ctx, source, name)
@@ -415,6 +414,9 @@ class StackStore:
             if not plan_owner_mod.settings_path(self.ctx.root).is_file():
                 raise plan_owner_mod.PlanConflict("settings file not found; run setup first")
             summary["plan_previous"], summary["plan_written"] = claim
+        existing = next((item for item in self.list() if item["name"] == summary["name"]), None)
+        if existing is not None:
+            return self._attach_again(existing, summary, approve_code, approve_plan)
         with self._locked() as data:
             if any(item["name"] == summary["name"] for item in data["stacks"]):
                 raise ValueError("stack %r is already attached" % summary["name"])
@@ -438,6 +440,20 @@ class StackStore:
         if registry is not None:
             self.register(summary, registry)
         return summary
+
+    def _attach_again(self, existing, summary, approve_code, approve_plan):
+        """Connecting the same folder once more changes nothing, except an approval given now for what was pending (§10.6).
+        Changes in the folder are `sync`'s job."""
+        if not existing.get("source") or Path(existing["source"]).resolve() != Path(summary["source"]):
+            raise ValueError("stack %r is already attached from %s" % (summary["name"], existing.get("source")))
+        name = summary["name"]
+        if approve_plan and summary["plan_source"] != existing.get("plan_source"):
+            raise plan_owner_mod.PlanConflict("stack %r now declares another plan file; run `stack sync` first" % name)
+        if approve_code and summary["code_files"] and self.code_block_reason(existing):
+            self.approve_code(name, summary["code_sha256"])        # only the digest the user reviewed
+        if approve_plan and existing.get("plan_written") is None:
+            self.approve_plan(name)
+        return dict(self.get(name), already_attached=True)
 
     @staticmethod
     def register(stack, registry):

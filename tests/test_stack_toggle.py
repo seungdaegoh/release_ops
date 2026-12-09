@@ -170,5 +170,51 @@ class ToggleTest(StackCase):
             self.assertNotIn("Traceback", done.stderr)
 
 
+class AttachAgainTest(StackCase):
+    def test_the_same_folder_again_changes_nothing(self):
+        self.ok("stack", "attach", "libs/notes")
+        listed = (self.root / "state" / "attached.json").read_bytes()
+        got = self.out("stack", "attach", "libs/notes")
+        self.assertIs(got["already_attached"], True)
+        self.assertEqual((self.root / "state" / "attached.json").read_bytes(), listed)
+
+    def test_an_approval_given_the_second_time_is_applied(self):
+        self.write("stack.json", json.dumps({"name": "notes", "api_version": 1, "sources": [{"path": ".", "skills": ["skills"]}],
+                                             "module": {"name": "toggle_mod", "path": "src"}, "code": ["src"], "plan_source": "todo.md"}))
+        self.write("src/toggle_mod/__init__.py", MODULE)
+        first = self.out("stack", "attach", "libs/notes")
+        self.assertEqual(first["pending"], ["code approval", "plan file approval"])
+        got = self.out("stack", "attach", "libs/notes", "--approve-code", first["code_sha256"], "--approve-plan")
+        self.assertEqual(got["pending"], [])
+        self.assertIn("toggle-cycle", self.ok("checkup").stdout)
+        self.assertEqual(self.out("plan", "show")["owner"], "notes")
+
+    def test_a_second_attach_never_approves_what_the_user_did_not_see(self):
+        self.write("stack.json", json.dumps({"name": "notes", "api_version": 1, "sources": [{"path": ".", "skills": ["skills"]}],
+                                             "plan_source": "todo.md"}))
+        self.ok("stack", "attach", "libs/notes")
+        self.write("stack.json", json.dumps({"name": "notes", "api_version": 1, "sources": [{"path": ".", "skills": ["skills"]}],
+                                             "plan_source": "other.md"}))
+        done = self.cli("stack", "attach", "libs/notes", "--approve-plan")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.out("plan", "show")["owner"], "core")
+
+    def test_another_folder_under_the_same_name_is_refused(self):
+        self.ok("stack", "attach", "libs/notes")
+        (self.ws / "elsewhere" / "notes").mkdir(parents=True)
+        done = self.cli("stack", "attach", "elsewhere/notes")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("already attached", done.stderr)
+
+    def test_folders_without_a_declaration_do_not_share_a_skill_name(self):
+        other = self.ws / "libs" / "other" / "skills" / "review"
+        other.mkdir(parents=True)
+        (other / "SKILL.md").write_text("---\nname: review\ndescription: other\n---\n", encoding="utf-8")
+        self.ok("stack", "attach", "libs/notes")
+        self.ok("stack", "attach", "libs/other")
+        self.assertEqual(self.skills(), ["other-review", "review"])
+        self.ok("skill", "show", "other-review")
+
+
 if __name__ == "__main__":
     unittest.main()
