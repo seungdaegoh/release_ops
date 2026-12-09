@@ -170,7 +170,8 @@ def _checkup(ctx, registry):
     plan_file = ctx.root / ((plan.get("source") if owner else plan.get("view", "todo.md")) or "todo.md")
     print("plan file:  %s   owner: %s%s" % (plan_file, owner or "core", "" if plan_file.is_file() else "   (not found)"))
     for stack in StackStore(ctx).list():
-        print("stack:      %-24s %s  skills %d  %s" % (stack["name"], stack["status"], len(stack["skills"]), stack["source"]))
+        print("stack:      %-24s %s%s  skills %d  %s" % (stack["name"], stack["status"], "" if stack["enabled"] else " (turned off)",
+                                                         len(stack["skills"]), stack["source"]))
     for name, status, detail in registry.loaded:
         print("plug-in:    %-40s %s %s" % (name, status, detail))
     if not registry.loaded:

@@ -97,7 +97,7 @@ def build(ctx, registry):
         "work": _work(ctx, registry),
         "open_items": open_items_warning(ctx, registry),
         "plan": _plan(ctx),
-        "stacks": [{"name": s["name"], "status": s["status"], "skills": len(s["skills"])} for s in StackStore(ctx).list()],
+        "stacks": [{"name": s["name"], "status": s["status"], "enabled": s["enabled"], "skills": len(s["skills"])} for s in StackStore(ctx).list()],
         "collection": _collection(ctx, registry),
         "sections": sections,
         "knowledge": list(registry.knowledge_dirs),

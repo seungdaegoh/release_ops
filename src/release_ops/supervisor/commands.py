@@ -27,6 +27,8 @@ def add_arguments(top):
     p.add_argument("--approve-plan", action="store_true", help="hand the plan file to the stack as it declares")
     stack.add_parser("list", help="attached stacks and whether their code runs")
     stack.add_parser("sync", help="read the stacks again; changed code is disabled")
+    stack.add_parser("disable", help="turn a stack off without removing it").add_argument("name")
+    stack.add_parser("enable", help="turn a stack on again; code still needs its approval").add_argument("name")
     p = stack.add_parser("approve", help="approve changed code or the declared plan file")
     p.add_argument("name")
     p.add_argument("--sha", help="reviewed code digest")
@@ -105,10 +107,18 @@ def _stack(ctx, registry, args):
         rows = []
         for stack in store.list():
             reason = store.code_block_reason(stack) if stack["status"] == "ok" and stack.get("code_files") else None
-            rows.append({"name": stack["name"], "source": stack["source"], "status": stack["status"],
+            declaration = store.declaration_path(stack["name"])
+            rows.append({"name": stack["name"], "source": stack["source"], "status": stack["status"], "enabled": stack["enabled"],
+                         "declaration": str(declaration) if declaration.is_file() else None, "code_sha256": stack.get("code_sha256"),
                          "skills": len(stack["skills"]), "code": None if not stack.get("code_files") else (reason or "enabled"),
                          "plan_owner": plan_owner(ctx.config) == stack["name"]})
         _print({"stacks": rows, "loaded": [list(item) for item in registry.loaded]})
+        return 0
+    if args.stack_cmd in ("disable", "enable"):
+        stack = store.set_enabled(args.name, args.stack_cmd == "enable")
+        current = store.get(args.name)
+        _print({"name": stack["name"], "enabled": stack["enabled"], "plan_owner": plan_owner(ctx.config) == stack["name"],
+                "code": (store.code_block_reason(current) or "enabled") if current.get("code_files") else None})
         return 0
     if args.stack_cmd == "sync":
         _print({"warnings": store.sync()})
@@ -123,8 +133,8 @@ def _stack(ctx, registry, args):
             store.approve_plan(args.name)
         _print({"name": args.name, "plan": read_plan(ctx.root), "code": store.code_block_reason(store.get(args.name)) or "enabled"})
         return 0
-    store.detach(args.name, keep_plan=args.keep_plan)
-    _print({"detached": args.name, "plan": read_plan(ctx.root)})
+    kept = store.detach(args.name, keep_plan=args.keep_plan)
+    _print({"detached": args.name, "plan": read_plan(ctx.root), "kept_declaration": kept})
     return 0
 
 

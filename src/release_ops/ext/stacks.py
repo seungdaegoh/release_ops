@@ -86,10 +86,17 @@ def read_declaration(source):
     path = Path(source) / DECLARATION
     if not path.is_file():
         return None
+    return _validated(_load_json(path), path)
+
+
+def _load_json(path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise ValueError("%s is not valid JSON: %s" % (path, exc))
+
+
+def _validated(data, path):
     if not isinstance(data, dict) or data.get("api_version") != API_VERSION:
         raise ValueError("%s needs api_version %s" % (path, API_VERSION))
     if not data.get("sources"):
@@ -109,6 +116,50 @@ def read_declaration(source):
         if chosen.is_absolute() or ".." in chosen.parts or not chosen.name:
             raise ValueError("plan_source must be a path below the workspace root")
     return data
+
+
+def _external_declaration(ctx, path, source):
+    """A declaration Core wrote in its state folder and the user then edited. Its folder paths are relative to the workspace
+    root (or absolute); they are turned into paths relative to the stack folder and may not leave it."""
+    data = _validated(_load_json(path), path)
+    root = Path(ctx.root).resolve()
+
+    def below(value):
+        if not isinstance(value, str) or not value:
+            raise ValueError("declared paths must be non-empty strings")
+        chosen = (root / value).resolve()
+        if chosen != source and not chosen.is_relative_to(source):
+            raise ValueError("declared path is outside the stack folder: %s" % value)
+        return chosen.relative_to(source).as_posix()
+
+    for entry in data["sources"]:
+        entry["path"] = below(entry.get("path"))
+    if data.get("module"):
+        data["module"] = dict(data["module"], path=below(data["module"].get("path")))
+    if data.get("code"):
+        data["code"] = [below(item) for item in data["code"]]
+    return data
+
+
+def generated_declaration(ctx, summary):
+    """The declaration for a folder that has none, from what the scan found. A module or a plan file is never chosen
+    here: only the user names those."""
+    root, source = Path(ctx.root).resolve(), Path(summary["source"])
+
+    def relative(path):
+        return Path(path).relative_to(source).as_posix()
+
+    knowledge = set()
+    for path in summary["knowledge"]:
+        parts = Path(relative(path)).parts[:-1]
+        depth = next(i for i, part in enumerate(parts) if part.lower() in ("docs", "wiki", "knowledge"))
+        knowledge.add("/".join(parts[:depth + 1]))
+    entry = {"path": source.relative_to(root).as_posix() if source.is_relative_to(root) else str(source)}
+    for key, values in (("skills", {relative(Path(item["path"]).parent) for item in summary["skills"]}),
+                        ("knowledge", knowledge), ("policy", {relative(item) for item in summary["policies"]})):
+        if values:
+            entry[key] = sorted(values)
+    return {"name": summary["name"], "api_version": API_VERSION, "sources": [entry]}
 
 
 def _skill_name(path):
@@ -173,7 +224,7 @@ def _scanned(source):
     return skills, sorted(knowledge), sorted(policies)
 
 
-def inspect_stack(ctx, source, name=None):
+def inspect_stack(ctx, source, name=None, external=None):
     """Inspect a stack without writing to it; return a deterministic review summary."""
     root = Path(ctx.root).resolve()
     source = Path(source).expanduser()
@@ -183,17 +234,20 @@ def inspect_stack(ctx, source, name=None):
     if not source.is_dir():
         raise FileNotFoundError("stack directory not found: %s" % source)
     data = read_declaration(source)
+    declared, declaration_file = data is not None, source / DECLARATION
+    if data is None and external is not None:
+        data, declaration_file = _external_declaration(ctx, Path(external), source), Path(external)
     skills, knowledge, policies = _declared(source, data) if data else _scanned(source)
     skills.sort(key=lambda row: (row["name"].lower(), row["path"]))
     code = _code_files(source, data)
     digest_input = list(code)
     if data and code:  # a changed declaration (module name, code folders) needs a new review too
-        digest_input.append((source / DECLARATION, DECLARATION))
+        digest_input.append((declaration_file, DECLARATION))
     return {
         "name": _name(name or (data or {}).get("name") or source.name),
         "source": str(source),
         "outside_root": not source.is_relative_to(root),
-        "declared": data is not None,
+        "declared": declared,
         "module": (data or {}).get("module"),
         "plan_source": (data or {}).get("plan_source"),
         "skills": skills,
@@ -259,10 +313,56 @@ class StackStore:
                 data["stacks"].extend(item for item in old.get("stacks", []) if item.get("name") not in names)
         return self._convert(data, self._resolved)
 
+    # --- the declaration Core writes for a folder without one (state folder, never the stack's own folder)
+    def declaration_path(self, name):
+        return self.ctx.state_dir / "stacks" / name / DECLARATION
+
+    def _edited_declaration(self, stack):
+        """The generated declaration, when the user changed it: it is then what describes the stack. Else None."""
+        path = self.declaration_path(stack["name"])
+        if stack.get("declared") or not stack.get("declaration_sha256") or not path.is_file():
+            return None
+        if stack.get("declaration_edited") or _sha(path) != stack["declaration_sha256"]:
+            return path
+        return None
+
+    def _write_declaration(self, stack):
+        path = self.declaration_path(stack["name"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(generated_declaration(self.ctx, stack), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        stack["declaration_sha256"] = _sha(path)
+        stack.pop("declaration_edited", None)
+
+    def _drop_declaration(self, stack):
+        """Remove a generated declaration; an edited one is moved aside and its new path returned."""
+        path = self.declaration_path(stack["name"])
+        if not path.is_file():
+            return None
+        if stack.get("declaration_edited") or _sha(path) != stack.get("declaration_sha256"):
+            kept = path.with_name("stack.edited.json")
+            replace_atomic(str(path), str(kept))
+            return str(kept)
+        path.unlink()
+        return None
+
+    def _inspect_attached(self, stack):
+        return inspect_stack(self.ctx, stack["source"], stack["name"], external=self._edited_declaration(stack))
+
+    def set_enabled(self, name, enabled):
+        """Turn a stack off or on without removing it. Approvals and plan ownership stay as they are."""
+        with self._locked() as data:
+            stack = next((item for item in data["stacks"] if item["name"] == name), None)
+            if stack is None:
+                raise KeyError("unknown stack: %s" % name)
+            stack["enabled"] = bool(enabled)
+            self._write(data)
+            return dict(stack)
+
     def list(self):
         stacks = self.read()["stacks"]
         for stack in stacks:
             stack.setdefault("skills", [])
+            stack.setdefault("enabled", True)
             if not stack.get("source") or not Path(stack["source"]).is_dir():
                 stack["status"] = "missing"
             else:
@@ -318,6 +418,11 @@ class StackStore:
         with self._locked() as data:
             if any(item["name"] == summary["name"] for item in data["stacks"]):
                 raise ValueError("stack %r is already attached" % summary["name"])
+            summary["enabled"] = True
+            if not summary["declared"]:
+                if self.declaration_path(summary["name"]).is_file():       # left over from an earlier attach: do not lose it
+                    self._drop_declaration(summary)
+                self._write_declaration(summary)
             data["stacks"].append(summary)
             self._name_skills(data["stacks"])
             self._write(data)
@@ -327,6 +432,8 @@ class StackStore:
                 except Exception:
                     data["stacks"].pop()
                     self._write(data)
+                    if not summary["declared"]:
+                        self._drop_declaration(summary)
                     raise
         if registry is not None:
             self.register(summary, registry)
@@ -344,7 +451,7 @@ class StackStore:
         if not stack.get("code_enabled"):
             return "code is not approved"
         try:
-            current = inspect_stack(self.ctx, stack["source"], stack["name"])["code_sha256"]
+            current = self._inspect_attached(stack)["code_sha256"]
         except (OSError, ValueError) as exc:
             return str(exc)
         if current != stack.get("approved_code_sha256"):
@@ -360,6 +467,10 @@ class StackStore:
                 continue
             module = stack.get("module")
             label = module["name"] if module else name
+            if not stack["enabled"]:
+                if module:
+                    registry.loaded.append((label, "disabled", "stack is turned off"))
+                continue
             try:
                 self.register(stack, registry)
                 if not module:
@@ -406,6 +517,7 @@ class StackStore:
             data["stacks"] = [item for item in data["stacks"] if item["name"] != name]
             self._name_skills(data["stacks"])
             self._write(data)
+            return None if stack.get("declared") else self._drop_declaration(stack)
 
     def approve_code(self, name, reviewed_sha256):
         """Enable stack code only when the reviewed digest still matches the source tree."""
@@ -413,7 +525,7 @@ class StackStore:
             stack = next((item for item in data["stacks"] if item["name"] == name), None)
             if stack is None:
                 raise KeyError("unknown stack: %s" % name)
-            summary = inspect_stack(self.ctx, stack["source"], name)
+            summary = self._inspect_attached(stack)
             current = summary["code_sha256"]
             if not current or current != reviewed_sha256:
                 raise ValueError("reviewed code digest does not match the current stack")
@@ -443,13 +555,21 @@ class StackStore:
         with self._locked() as data:
             for stack in data["stacks"]:
                 try:
-                    summary = inspect_stack(self.ctx, stack["source"], stack["name"])
+                    edited = self._edited_declaration(stack)
+                    summary = inspect_stack(self.ctx, stack["source"], stack["name"], external=edited)
                 except (KeyError, OSError, ValueError) as exc:
                     stack["code_enabled"] = False
                     warnings.append("stack %s cannot be read; code is disabled: %s" % (stack["name"], exc))
                     continue
                 for key in ("skills", "knowledge", "policies", "outside_root", "declared", "module", "plan_source", "code_files"):
                     stack[key] = summary[key]
+                if edited:
+                    stack["declaration_edited"] = True
+                elif summary["declared"]:                                   # the folder got its own stack.json: that one counts
+                    if stack.pop("declaration_sha256", None):
+                        self._drop_declaration(stack)
+                else:
+                    self._write_declaration(stack)
                 if summary["code_sha256"] != stack.get("code_sha256"):
                     stack["code_sha256"] = summary["code_sha256"]
                     stack["code_enabled"] = False
