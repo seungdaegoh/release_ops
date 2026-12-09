@@ -212,7 +212,11 @@ def main(argv=None, id_factory=None):
     except ConfigError as e:
         print("release-ops: %s" % e, file=sys.stderr)
         return 2
-    code = _dispatch(ctx, registry, args, id_factory)
+    try:
+        code = _dispatch(ctx, registry, args, id_factory)
+    except led.ClockMovedBackwards as e:
+        print("release-ops: %s (this clock reads %s; check the machine's date and time)" % (e, ctx.now.isoformat()), file=sys.stderr)
+        return 2                                           # not 1: that would read as "the gate refused"
     if args.group not in ("checkup", "doctor"):          # checkup already lists every warning
         # a stack that is off, or a failed hook, must not look like success (e.g. usage that was not collected)
         for warning in registry.warnings[before:]:

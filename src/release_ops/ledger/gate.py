@@ -113,7 +113,7 @@ def evaluate(ctx, values, calls=1, hours_used=None, hours_basis=None, collection
                                        for r in (collection or []) if not r["ok"]]
     estimated = sum(1 for e in led.all_events(ledger) if "spans" not in e and e["execution_hours"] > 0)
     record = {"at": ctx.now.isoformat(), "allowed": result["allowed"], "reason": result["reason"],
-              "blocked_by": result.get("blocked_by", []), "basis": result.get("basis"), "limits": cfg["limits"], "daily_limits": cfg.get("daily_limits"),
+              "blocked_by": result.get("blocked_by", []), "basis": result.get("basis"), "calls": calls, "expected_tokens": result.get("expected_tokens"), "limits": cfg["limits"], "daily_limits": cfg.get("daily_limits"),
               "policy_version": cfg["policy_version"], "config_sources": [[l, str(p) if p else None] for l, p in ctx.config.sources],
               "week_start": ledger.get("week_start"), "used_tokens": ledger["actual"]["tokens"],
               "hours_used": hours_used if hours_used is not None else ledger["actual"]["execution_hours"], "hours_basis": hours_basis,

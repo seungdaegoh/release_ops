@@ -36,6 +36,10 @@ def week_start(config, at):
     return tz.week_start(at, config["timezone"], day, hhmm, config.get("fixed_zones"))
 
 
+class ClockMovedBackwards(ValueError):
+    """The clock is in a week before the one the ledger is in: nothing is rewritten."""
+
+
 def transition(ledger, config, now, usage=None):
     """Return the ledger rolled to the week of `now` (history keeps every finished week) and, with `usage`, one new event."""
     result = copy.deepcopy(ledger)
@@ -47,7 +51,7 @@ def transition(ledger, config, now, usage=None):
     if result.get("week_start") and result["week_start"] != current:
         old = datetime.fromisoformat(result["week_start"])
         if old > start:
-            raise ValueError("Clock moved backwards; ledger unchanged")
+            raise ClockMovedBackwards("Clock moved backwards; ledger unchanged")
         while old < start:
             result["history"].append({
                 "week_start": old.isoformat(), "week_end": (old + timedelta(days=7)).isoformat(),

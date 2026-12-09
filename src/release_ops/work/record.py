@@ -608,7 +608,8 @@ def cmd_recover(store, args, at):
             marked = store.append(s["work_id"], {"event_type": "recovered", "at": iso(at), "last_evidence_at": s["last_event_at"],
                                                  "note": "end time unknown; marked on discovery"},
                                   guard=lambda st: st["status"] in OPEN_STATUSES and at - datetime.fromisoformat(st["last_event_at"]) >= limit)
-            print("  marked interrupted (finished_at unknown, discovered_at=%s)" % iso(at) if marked else "  changed meanwhile; left as is")
+            print("  marked interrupted (finished_at unknown, discovered_at=%s); its AI time is not added to the ledger" % iso(at)
+                  if marked else "  changed meanwhile; left as is")
     if not found:
         print("no stale open work")
     elif not args.apply:

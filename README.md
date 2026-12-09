@@ -84,6 +84,20 @@ release-ops --root . skill internal             # Core's internal procedures; `s
 both cases. `step end` closes the time even if the accounting fails (exit 1); running it again repeats only the accounting.
 `checkup` and `ledger sync` also list anything left open.
 
+## What Core cannot see
+
+Core counts what passes through its commands. It does not watch the agent, so these go uncounted and no warning is raised:
+
+- **A model call without `ledger gate`** — no decision is logged and no tokens are charged (usage collected by `ledger sync`
+  from a usage source is still added).
+- **Work done without `step begin`** — no person time, AI time or work record.
+- **A work that was cut off** — until `work recover --apply`, `step check` lists it; after that it is closed as
+  `interrupted` and its AI time is not added to the ledger.
+- **An attended step that was never ended** — `step check` lists it, but the next start closes it with 0 minutes, so only
+  the call minutes remain.
+
+A clock that is in a week before the ledger's week is refused (exit 2) and nothing is written.
+
 ## Attaching a library
 
 ```sh
