@@ -9,6 +9,7 @@ from pathlib import Path
 from release_ops.ext.stacks import StackStore, inspect_stack
 from release_ops.plan import PlanStore
 from release_ops.plan.owner import PlanConflict, plan_owner, read_plan
+from release_ops.supervisor import steps
 from release_ops.supervisor.service import save_plan_item
 from release_ops.supervisor.skills import list_attached_skills
 
@@ -36,6 +37,20 @@ def add_arguments(top):
     skill = top.add_parser("skill", help="skills of the attached stacks").add_subparsers(dest="skill_cmd", required=True)
     skill.add_parser("list")
     skill.add_parser("show").add_argument("name")
+
+    step = top.add_parser("step", help="begin, end and check one step: time rule, work record and accounting in one call").add_subparsers(dest="step_cmd", required=True)
+    p = step.add_parser("begin", help="apply the time rule of the step's kind and start (or reuse) its work; prints work_id")
+    p.add_argument("step")
+    p.add_argument("--task", action="append", help="plan item id (repeat); the work is linked to it")
+    p.add_argument("--title")
+    p.add_argument("--mode")
+    p = step.add_parser("end", help="finish and account the work, then stop the time (attended) or seal it (autonomous)")
+    p.add_argument("step")
+    p.add_argument("--outcome", choices=("completed", "failed", "abandoned"), default="completed")
+    p.add_argument("--report", action="append")
+    p.add_argument("--note")
+    p.add_argument("--work-id", help="needed only when several works of this step are open")
+    step.add_parser("check", help="list time sessions and works that are still open (read-only; exit 1 when any)")
 
     plan = top.add_parser("plan", help="the plan and who owns its file").add_subparsers(dest="plan_cmd", required=True)
     plan.add_parser("show")
@@ -143,12 +158,22 @@ def _plan(ctx, args):
     return 0
 
 
+def _step(ctx, registry, args):
+    if args.step_cmd == "begin":
+        return steps.begin(ctx, registry, args.step, tasks=args.task, title=args.title, mode=args.mode)
+    if args.step_cmd == "end":
+        return steps.end(ctx, registry, args.step, outcome=args.outcome, reports=args.report, note=args.note, work_id=args.work_id)
+    return steps.check(ctx, registry)
+
+
 def run(ctx, registry, args):
     try:
         if args.group == "stack":
             return _stack(ctx, registry, args)
         if args.group == "skill":
             return _skill(ctx, registry, args)
+        if args.group == "step":
+            return _step(ctx, registry, args)
         return _plan(ctx, args)
     except PlanConflict as exc:
         print("release-ops: %s" % exc, file=sys.stderr)

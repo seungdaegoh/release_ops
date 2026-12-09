@@ -162,6 +162,17 @@ class Store:
     def session_path(self, step):
         return self.timers / (self.settings["session_prefix"] + step + ".json")
 
+    def sessions(self):
+        """Every timed session that was started and not stopped: [(step, session)], oldest first."""
+        found = []
+        prefix = self.settings["session_prefix"]
+        for path in self.timers.glob(prefix + "*.json"):
+            try:
+                found.append((path.name[len(prefix):-len(".json")], json.loads(path.read_text(encoding="utf-8"))))
+            except (OSError, ValueError):
+                continue
+        return sorted(found, key=lambda item: item[1].get("started", ""))
+
     def session(self, step):
         try:
             return json.loads(self.session_path(step).read_text(encoding="utf-8"))

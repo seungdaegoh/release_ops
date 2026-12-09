@@ -17,6 +17,8 @@ from release_ops.ledger import usage as usage_mod
 from release_ops.ledger import user_time
 from release_ops.plan.owner import plan_owner
 from release_ops.supervisor import commands as talk_commands
+from release_ops.supervisor.service import prepare_gate
+from release_ops.supervisor.steps import open_items_warning
 from release_ops.supervisor.setup import SetupConflict, setup_workspace
 from release_ops.work import record as work
 
@@ -78,6 +80,8 @@ def _ledger(ctx, registry, args):
     if args.ledger_cmd == "sync":
         ledger, report = usage_mod.sync(ctx, registry)
         print(json.dumps({"week_start": ledger["week_start"], "actual": ledger["actual"], "sources": report}, indent=2))
+        for line in open_items_warning(ctx, registry):       # a forgotten `step end` shows here too
+            print("warning: " + line, file=sys.stderr)
         return 0
     if args.ledger_cmd == "record":
         at = datetime.fromisoformat(args.at) if args.at else ctx.now
@@ -111,16 +115,10 @@ def _gate(ctx, registry, args):
     if args.record and (not args.id or args.hours is None):
         print("release-ops: --record requires --id and --hours", file=sys.stderr)
         return 2
-    ledger, report = usage_mod.sync(ctx, registry)
-    basis, found = None, []
-    if args.sample:
-        values = args.sample
-    else:
-        values, basis, found = gate_mod.collect_samples(ctx, registry, args.module, ledger)
+    result, ledger, values = prepare_gate(ctx, registry, args.module, args.calls, samples=args.sample)
     if args.record and args.tokens is None and not values:
         print("release-ops: no samples; --tokens is required to record", file=sys.stderr)
         return 2
-    result = gate_mod.evaluate(ctx, values, args.calls, collection=report, ledger=ledger, registry=registry, basis=basis, warnings=found)
     if args.record:
         try:
             gate_mod.record_usage(ctx, ledger, result, args.module or "samples", args.id, args.hours, args.tokens)
@@ -176,6 +174,8 @@ def _checkup(ctx, registry):
     print("code loaded without approval: %d%s" % (len(unapproved), "  (%s)" % ", ".join(unapproved) if unapproved else ""))
     for c in registry.cycles:
         print("cycle:      %s  %s" % (c.id, " -> ".join("%s(%s)" % (st.name, st.kind) for st in c.steps)))
+    for line in open_items_warning(ctx, registry):
+        print("warning:    " + line)
     for warning in registry.warnings:
         print("warning:    " + warning)
     for key in registry.unknown_config_keys(ctx.config):
@@ -235,7 +235,7 @@ def _print_limits(ctx):
 
 
 def _dispatch(ctx, registry, args, id_factory):
-    if args.group in ("stack", "skill", "plan"):
+    if args.group in ("stack", "skill", "plan", "step"):
         return talk_commands.run(ctx, registry, args)
     if args.group == "work":
         return work.run(ctx, registry, args, id_factory)

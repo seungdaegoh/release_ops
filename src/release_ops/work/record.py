@@ -265,37 +265,52 @@ def new_work_id(store, at):
     raise OSError("could not allocate a work_id")
 
 
-def _start(store, args, at):
-    if args.entrypoint in (store.ctx.config.get("work") or {}).get("excluded_entrypoints", []) and not args.force:
-        print("not recorded: %s is excluded by policy (use --force to record it)" % args.entrypoint)
-        return 0
-    task_ids = sorted(set(args.task or []))
-    parent = check_id(args.parent) if args.parent else None
+def start_work(store, entrypoint, task_ids, at, title="", parent=None, new=False, force=False):
+    """Start a work or reuse the open one with the same entrypoint, tasks and parent. Returns (work_id, reused); work_id is
+    None when policy excludes the entrypoint. Callers hold the start lock (`cmd_start`, `steps.begin`)."""
+    if entrypoint in (store.ctx.config.get("work") or {}).get("excluded_entrypoints", []) and not force:
+        return None, False
+    task_ids = sorted(set(task_ids or []))
+    parent = check_id(parent) if parent else None
     if parent:
         store.load(parent)  # must exist
-    if not args.new:
+    if not new:
         for state in store.all_states():
-            if (state["status"] in OPEN_STATUSES and state["entrypoint"] == args.entrypoint
+            if (state["status"] in OPEN_STATUSES and state["entrypoint"] == entrypoint
                     and sorted(state["task_ids"]) == task_ids and state["parent_work_id"] == parent):
-                print(state["work_id"])
-                print("reused: an open work with the same entrypoint and tasks already exists (%s)" % state["status"], file=sys.stderr)
-                return 0
+                return state["work_id"], state["status"]
     work_id = new_work_id(store, at)
-    store.append(work_id, {"event_type": "start", "at": iso(at), "entrypoint": args.entrypoint, "title": args.title or "",
+    store.append(work_id, {"event_type": "start", "at": iso(at), "entrypoint": entrypoint, "title": title or "",
                            "task_ids": task_ids, "parent_work_id": parent})
+    return work_id, False
+
+
+def _start(store, args, at):
+    work_id, reused = start_work(store, args.entrypoint, args.task, at, title=args.title, parent=args.parent, new=args.new, force=args.force)
+    if work_id is None:
+        print("not recorded: %s is excluded by policy (use --force to record it)" % args.entrypoint)
+        return 0
     print(work_id)
+    if reused:
+        print("reused: an open work with the same entrypoint and tasks already exists (%s)" % reused, file=sys.stderr)
     return 0
 
 
-def cmd_start(store, args, at):
+@contextlib.contextmanager
+def start_lock(store):
     """Serialise the "is there an open twin?" check and the creation, so two racing starts get one work_id."""
     store.base.mkdir(parents=True, exist_ok=True)
     with (store.base / ".start.lock").open("a") as lock:
         lock_exclusive(lock)
         try:
-            return _start(store, args, at)
+            yield
         finally:
             unlock(lock)
+
+
+def cmd_start(store, args, at):
+    with start_lock(store):
+        return _start(store, args, at)
 
 
 def cmd_checkpoint(store, args, at):

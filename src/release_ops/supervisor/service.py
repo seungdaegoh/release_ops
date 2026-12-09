@@ -23,17 +23,26 @@ def finish_step(ctx, registry, name):
     return user_time.run(ctx, registry, command, name)
 
 
+def prepare_gate(ctx, registry, module, calls=1, samples=None):
+    """The one budget-gate evaluation, shared by `ledger gate` and `gate_ai_call`: collect product usage, take the samples
+    (given, or the recent calls of `module`), and evaluate. Returns (result, ledger, values)."""
+    ledger, collection = usage.sync(ctx, registry)
+    basis, found = None, []
+    if samples:
+        values = list(samples)
+    else:
+        values, basis, found = gate.collect_samples(ctx, registry, module, ledger)
+    result = gate.evaluate(ctx, values, calls=calls, collection=collection, ledger=ledger, registry=registry, basis=basis, warnings=found)
+    return result, ledger, values
+
+
 def gate_ai_call(ctx, registry, module, calls=1):
     """Collect product usage, evaluate the Core budget gate, and return its evidence.
 
     The agent must not make the model call when `result['allowed']` is false.
-    UsageSource collection is automatic and no manual token entry is involved.
+    UsageSource collection is automatic and no manual token entry is involved. `release-ops ledger gate` runs the same code.
     """
-    ledger, collection = usage.sync(ctx, registry)
-    samples, basis, warnings = gate.collect_samples(ctx, registry, module, ledger)
-    result = gate.evaluate(ctx, samples, calls=calls, collection=collection, ledger=ledger,
-                           registry=registry, basis=basis, warnings=warnings)
-    return result
+    return prepare_gate(ctx, registry, module, calls)[0]
 
 
 def save_plan_item(ctx, item):
