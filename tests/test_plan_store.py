@@ -83,3 +83,15 @@ def test_a_cancelled_item_needs_neither(tmp_path):
     store = make_store(tmp_path)
     at = datetime(2026, 12, 8, tzinfo=timezone.utc)
     assert store.upsert({"id": "T-14", "title": "Dropped", "status": "cancelled"}, at)["status"] == "cancelled"
+
+
+def test_upsert_keeps_the_work_links_when_the_caller_does_not_pass_them(tmp_path):
+    """Found by core_checks (plan_and_run_one): saving a status change dropped work_ids, so the item lost its link to the work."""
+    store = make_store(tmp_path)
+    at = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+    store.upsert({"id": "T-5", "title": "t", "status": "ready", "acceptance": ["a"]}, at)
+    store.link_work("T-5", "W-1", at)
+    item = store.upsert({"id": "T-5", "title": "t", "status": "completed", "acceptance": ["a"]}, at)
+    assert item["work_ids"] == ["W-1"]
+    explicit = store.upsert({"id": "T-5", "title": "t", "status": "completed", "acceptance": ["a"], "work_ids": ["W-1", "W-2"]}, at)
+    assert explicit["work_ids"] == ["W-1", "W-2"]      # what the caller passes is kept as given

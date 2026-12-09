@@ -49,7 +49,7 @@ class PlanStore:
                 prior = next((row for row in items if row["id"] == item["id"]), None)
                 updated = dict(item)
                 updated.setdefault("depends_on", [])
-                updated.setdefault("work_ids", [])
+                updated.setdefault("work_ids", list(prior.get("work_ids", [])) if prior else [])    # a link Core made survives a status change
                 updated["updated_at"] = at.isoformat()
                 if prior:
                     updated["revision"] = int(prior.get("revision", 1)) + 1
