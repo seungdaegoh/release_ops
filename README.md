@@ -74,6 +74,7 @@ The agent skill `talk` calls Core through a few thin commands; you rarely type t
 ```sh
 release-ops --root . step begin talk            # time rule of the step's kind + a work record (reused if open)
 release-ops --root . step end talk              # finish and account the work, stop the time (autonomous: seal)
+release-ops --root . status                     # read-only view: budget, time, work, plan, stacks, extension sections
 release-ops --root . step check                 # time sessions and works still open; exit 1 if any
 release-ops --root . skill internal             # Core's internal procedures; `skill internal <name>` prints one
 ```

@@ -29,5 +29,12 @@ def sync(ctx, registry, lookback_days=8):
         except Exception as e:  # noqa: BLE001  one broken collector must not stop the others
             entry.update(ok=False, error="%s: %s" % (type(e).__name__, e))
         report.append(entry)
+    _remember(ctx, report)
     registry.emit("ledger.synced", ctx, {"report": report})
     return ledger, report
+
+
+def _remember(ctx, report):
+    """Keep the report so the read-only `status` can show what each source said last time."""
+    from release_ops.supervisor.status import save_collection
+    save_collection(ctx, report)

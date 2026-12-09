@@ -17,6 +17,7 @@ from release_ops.ledger import usage as usage_mod
 from release_ops.ledger import user_time
 from release_ops.plan.owner import plan_owner
 from release_ops.supervisor import commands as talk_commands
+from release_ops.supervisor import status as status_mod
 from release_ops.supervisor.service import prepare_gate
 from release_ops.supervisor.steps import open_items_warning
 from release_ops.supervisor.setup import SetupConflict, setup_workspace
@@ -68,6 +69,7 @@ def build_parser(registry=None):
     cs.add_parser("show").add_argument("id")
     e = top.add_parser("ext", help="plug-ins")
     e.add_subparsers(dest="ext_cmd", required=True).add_parser("list")
+    top.add_parser("status", help="one read-only view: budget, time, work, plan, stacks, collection, extension sections")
     top.add_parser("checkup", aliases=["doctor"], help="settings and where they came from, state folder, plug-ins, collection problems")
     talk_commands.add_arguments(top)
     if registry:
@@ -281,6 +283,12 @@ def _dispatch(ctx, registry, args, id_factory):
     if args.group == "ext":
         for name, status, detail in registry.loaded:
             print("%s\t%s\t%s" % (name, status, detail))
+        return 0
+    if args.group == "status":
+        shown = status_mod.build(ctx, registry)
+        print(json.dumps(shown, ensure_ascii=False, indent=2))
+        for warning in shown["warnings"]:
+            print("warning: " + warning, file=sys.stderr)
         return 0
     if args.group in ("checkup", "doctor"):             # `doctor` is the earlier name, kept as a quiet alias
         return _checkup(ctx, registry)
