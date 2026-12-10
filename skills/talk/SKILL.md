@@ -17,7 +17,7 @@ One conversation is one `talk` session. Start it with `step begin talk` (it coun
 
 ## 2. Intent table
 
-Sort the request into one intent. The internal skills run in the order shown. `judgment` steps use the two-view review (section 3). Read a skill with `skill internal <name>`.
+Sort the request into one intent. The internal skills run in the order shown. `judgment` steps use the two-view review (section 3). Read a skill with `skill internal <name>`. Before the first command of an intent, read every internal skill in its row; do not work from memory or from `--help`.
 
 | Intent | Internal skills, in order | Judgment |
 |---|---|---|
@@ -38,6 +38,7 @@ Sort the request into one intent. The internal skills run in the order shown. `j
 
 ## 3. Common rules
 
+- Criteria: completion criteria come from the source or from the user's own words. A title is not a completion criterion: when an item is to run and none is given, ask the user, and do not run it until they answer.
 - Limits: never ask the user to set limits. Show those in force and go on. Before every AI call run `ledger gate --module <kind>`; if it refuses, do not make the call. Usage is collected automatically; never ask for token totals.
 - Work: one work record per unit of work, linked to the plan item (`step begin … --task <id>`, `step end`). Plan, work and attempt history stay linked by stable IDs.
 - Approval: never run code, attach a stack or hand over a plan file without the user's approval of exactly what was shown.

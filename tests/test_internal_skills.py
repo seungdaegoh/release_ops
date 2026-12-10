@@ -93,6 +93,11 @@ class SkillTextTest(unittest.TestCase):
         for relative in ("talk", "internal/run"):
             assert "before you start an autonomous step" in self.text(relative), relative
 
+    def test_the_entry_skill_itself_states_the_rules_a_smaller_model_skipped(self):
+        entry = self.text("talk")
+        assert "read every internal skill in its row" in entry
+        assert "A title is not a completion criterion" in entry
+
     def test_the_first_plan_holds_every_item_of_the_source_list(self):
         assert "save every item it holds" in self.text("internal/plan")
 
