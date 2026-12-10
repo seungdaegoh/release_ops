@@ -12,7 +12,7 @@ The user's words, in the order they gave them; the current plan if any.
 None yet. The result goes to `plan` as proposed items; keep the user's own words where they define scope.
 
 ## Commands
-Ask short, specific questions only where the answer cannot be inferred. Write the goal, result, `acceptance` lines (each checkable), constraints and unresolved decisions. If the criteria are not yet known, hand over `open_questions` instead of inventing criteria.
+Ask short, specific questions only where the answer cannot be inferred. Write the goal, result, `acceptance` lines (each checkable), constraints and unresolved decisions. If the criteria are not yet known, hand over `open_questions` instead of inventing criteria. A title is not a completion criterion: for an item that is to run, ask, and keep the answer in the user's own words.
 
 ## Ask the user when
 The goal, the completion criteria or a constraint is unclear; the request spans more than one item and the order matters.

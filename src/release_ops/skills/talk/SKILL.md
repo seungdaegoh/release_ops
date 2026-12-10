@@ -13,7 +13,7 @@ Commands are `release-ops --root <workspace> ...` (`python3 -m release_ops.cli` 
 
 Look first: `skill list` (attached skills), `cycle list` (declared steps; Core's own cycle `core` has `talk` attended and `work` autonomous), `plan show` (who owns the plan). `status` shows everything at once, read-only. If an attached skill fits the request, read its `SKILL.md` completely before starting anything. Tool paths inside it are relative to that skill's `library_root`.
 
-One conversation is one `talk` session. Start it with `step begin talk` (it counts the person's time and opens a work record). Before each question to the user run `time check talk`. Exit 3: the limit is reached, save and stop. Exit 4: ask whether to continue; on yes run `time ack`. Close it in your last answer with `step end talk` and `step check` (nothing may stay open). A session left open is counted too low.
+One conversation is one `talk` session. Start it with `step begin talk` (it counts the person's time and opens a work record). Before each question to the user run `time check talk`. Exit 3: the limit is reached, save and stop. Exit 4: ask whether to continue; on yes run `time ack`. Close it with `step end talk` before you start an autonomous step (the person is not talking to you while you work, and an open session counts that time as theirs), otherwise in your last answer, and then run `step check` (nothing may stay open). A session left open is counted too low.
 
 ## 2. Intent table
 
@@ -51,4 +51,4 @@ Sort the request into one intent. The internal skills run in the order shown. `j
 
 ## 5. Finishing
 
-Show the status first, then the report. Report every `warning:` line the commands printed. If the required cycle or collector is unavailable, say so and continue only with the Core-only behaviour the user asked for. Then `step end talk`.
+Show the status first, then the report. Report every `warning:` line the commands printed. If the required cycle or collector is unavailable, say so and continue only with the Core-only behaviour the user asked for. Then `step end talk` if it is still open.

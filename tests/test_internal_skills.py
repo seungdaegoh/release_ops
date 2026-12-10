@@ -75,5 +75,32 @@ class InternalSkillsTest(unittest.TestCase):
         assert "run" not in names and "retry-workflow" not in names
 
 
+class SkillTextTest(unittest.TestCase):
+    """Rules a real agent missed in the first trial (2026-12-10), and the tracked copy of the packaged skills."""
+
+    def text(self, relative):
+        return " ".join((core_skill_root() / relative / "SKILL.md").read_text(encoding="utf-8").split())
+
+    def test_the_tracked_state_folder_copy_equals_the_packaged_skills(self):
+        copy = SRC.parent / "skills"
+        for source in sorted(core_skill_root().rglob("SKILL.md")):
+            relative = source.relative_to(core_skill_root())
+            if (copy / relative).is_file():
+                with self.subTest(skill=str(relative)):
+                    assert (copy / relative).read_bytes() == source.read_bytes(), "setup would overwrite the edited copy"
+
+    def test_the_talk_step_is_closed_before_an_autonomous_step(self):
+        for relative in ("talk", "internal/run"):
+            assert "before you start an autonomous step" in self.text(relative), relative
+
+    def test_the_first_plan_holds_every_item_of_the_source_list(self):
+        assert "save every item it holds" in self.text("internal/plan")
+
+    def test_a_title_is_not_a_completion_criterion_and_the_users_words_are_kept(self):
+        for relative in ("internal/request-intake", "internal/plan"):
+            assert "A title is not a completion criterion" in self.text(relative), relative
+            assert "in the user's own words" in self.text(relative), relative
+
+
 if __name__ == "__main__":
     unittest.main()
